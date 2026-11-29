@@ -10,6 +10,13 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 
 ## Entries
 
+### Audit every entry point that writes tags to the same file
+
+- Scope: [songloft-org/songloft#596](https://github.com/songloft-org/songloft/issues/596), parent baseline `3b800e4`, tag library baseline `146a98e`.
+- Evidence: Title, lyrics and artwork used full rebuilds for formats omitted from the incremental path. Custom label sync bypassed incremental writers even for MP3, FLAC and M4A. The song details action separately used an empty object for explicit sync.
+- Rule and verification: Send the intended fields at each entry point and let the container writer determine whether a safe write is available. The HTTP regression gives the database different artist and year values from the file, verifies title, lyric and custom label updates, and covers explicit sync and protection for shared CUE audio.
+- Seen 1× (2026-11-25).
+
 ### Check host interfaces for plugin compatibility on development builds
 
 - The Music Scraper previously probed a single write method and showed a fixed minimum version when it was missing. Two servers can both report `dev` while exposing different interfaces based on their build sources.
@@ -203,6 +210,13 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 - Boundary: background whole-file validation cannot retract an already-streamed initial prompt. Plain URLs have no cross-plugin alternatives; player retries after all sources fail remain separate. macOS/OrbStack arm64, live NetEase sources and Xiaomi speaker: Not run.
 - Seen 1× (2026-11-15). Status: local implementation and validation complete; commit, CI and version availability follow the delivery reply on #570.
 
+### CACHE-002 Share full downloads per song and look up transcode variants by bitrate
+
+- This covers remote-song prefetch, Range playback, and the transcode cache. [songloft-org/songloft#587](https://github.com/songloft-org/songloft/issues/587), baseline `2587f78`.
+- In controlled HTTP tests, the old code issued a second full request when prefetch and a streaming cache fill overlapped. After a 128 kbps variant was generated, the directory fallback could also select it for playback at original quality.
+- Full cache fills and prefetch share one download per song. A cache fill checks for an existing cached file before downloading. Playback retains origin streaming and Range handling. Base cache lookups select the base file, while transcode lookups match format, bitrate, and the other requested transcode options.
+- Seen 1× (2026-11-25). Local verification covers disconnect and retry, two concurrent Range requests, and bitrate checks with real FFmpeg. The reporter's Filen and L06A remain unverified.
+
 ### HLS-001: Cross-origin CDN resources need verifiable proxy authorization
 
 - Scope: HLS radio playlists, child playlists, segments/keys/init resources, and redirects; songloft-org/songloft#567, baseline `6115afb969ff1f4b7ced0fbe39d223350adb9e5c`.
@@ -323,6 +337,13 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 - Rule: check object identity guards, the actual menu and backend restrictions before explaining an operation. An ordinary object's call path does not establish availability for built-in objects. Trace consumers of `hidden` when designing home display: song queries exclude songs in hidden playlists by default, so home-card visibility needs a separate preference.
 - Done right: after user approval, both clients gained independent home display switches stored locally per server and account. Identification uses built-in IDs plus `built_in`; membership and labels do not change. Tests, actual browser checks and Not run items are recorded in [Flutter](clients/player-flutter/docs/en/issue-532.md) and [Lynx](clients/player-lynx/docs/en/project/issue-532.md), bound to their worktrees without claiming native-device or released-version validation.
 - Seen 1× (2026-10-21). Status: lesson; implementation and validation complete. Commit, CI and version status follow the #532 reply and delivery validation record.
+
+### Cover the public plugin SDK entry points for new host methods
+
+- Scope is [songloft-org/songloft#599](https://github.com/songloft-org/songloft/issues/599), with parent baseline `2b7fa6d` and toolchain baseline `841bf8e`.
+- Both clients supported generic bridge calls. Direct calls to the injected `player.openPlayer()` and `player.openQueue()` failed because the methods were missing. The new regression ran the actual `common.js` and failed with `is not a function` before the wrappers were added.
+- Check host dispatch, the injected script, and both SDKs’ public exports. Verification covered WebView and iframe responses, Lynx reply acknowledgements, host error propagation, and imports from the built ESM, CommonJS, and native Lynx entry points.
+- Seen 1× (2026-11-28).
 
 ### JSPLUG-002: SDK methods can exist while the host transport remains unavailable
 
