@@ -6,10 +6,19 @@ While signing is unconfigured, dev Bundles are available as artifacts of the cor
 
 | Downloads | Latest stable | Latest dev | Release history |
 | --- | --- | --- | --- |
-| Backend, Flutter Bundle, and Lynx Bundle | [Backend stable](https://github.com/songloft-org/songloft/releases/latest) | [Backend dev](https://github.com/songloft-org/songloft/releases/tag/dev) | [History](https://github.com/songloft-org/songloft/releases) |
+| Backend, fnOS FPKs, Flutter Bundle, and Lynx Bundle | [Backend stable](https://github.com/songloft-org/songloft/releases/latest) | [Backend dev](https://github.com/songloft-org/songloft/releases/tag/dev) | [History](https://github.com/songloft-org/songloft/releases) |
 | Flutter Standard | [Flutter stable](https://github.com/songloft-org/songloft-player-flutter/releases/latest) | [Flutter dev](https://github.com/songloft-org/songloft-player-flutter/releases/tag/dev) | [History](https://github.com/songloft-org/songloft-player-flutter/releases) |
 | Lynx Standard, HarmonyOS, and Web | [Lynx stable](https://github.com/songloft-org/songloft-player-lynx/releases/latest) | [Lynx dev](https://github.com/songloft-org/songloft-player-lynx/releases/tag/dev) | [History](https://github.com/songloft-org/songloft-player-lynx/releases) |
 | FFmpeg platform assets | [FFmpeg stable](https://github.com/hanxi/ffmpeg-builder/releases/latest) | [FFmpeg dev](https://github.com/hanxi/ffmpeg-builder/releases/tag/dev) | [History](https://github.com/hanxi/ffmpeg-builder/releases) |
+
+## fnOS (backend repository)
+
+The first stable release after v2.13.15 will include FPKs. Both stable and dev releases initially provide unsigned FPKs for manual installation on test devices. fnOS App Center submissions require signed packages.
+
+| Target | Filename |
+| --- | --- |
+| fnOS x86_64 | `songloft-fnos-amd64.fpk` |
+| fnOS ARM64 | `songloft-fnos-arm64.fpk` |
 
 ## Flutter Bundle (backend repository)
 
@@ -56,11 +65,14 @@ While signing is unconfigured, dev Bundles are available as artifacts of the cor
 
 ## Backend executables
 
+Termux packages were added after v2.13.15. If the package is missing from the stable Assets, get it from the [dev Release](https://github.com/songloft-org/songloft/releases/tag/dev). Termux builds require Android 7.0 or later and use Android's system DNS.
+
 | Target | Filename |
 | --- | --- |
 | Linux amd64 | `songloft-linux-amd64`, `songloft-linux-amd64-lite` |
 | Linux arm64 | `songloft-linux-arm64`, `songloft-linux-arm64-lite` |
 | Linux armv7 | `songloft-linux-armv7`, `songloft-linux-armv7-lite` |
+| Android ARM64 (Termux) | `songloft-android-arm64`, `songloft-android-arm64-lite` |
 | macOS amd64 | `songloft-darwin-amd64`, `songloft-darwin-amd64-lite` |
 | macOS arm64 | `songloft-darwin-arm64`, `songloft-darwin-arm64-lite` |
 | Windows amd64 | `songloft-windows-amd64.exe`, `songloft-windows-amd64-lite.exe` |

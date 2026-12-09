@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -301,6 +302,7 @@ func (r *SongRepository) FilterOrphanSongIDs(ctx context.Context, ids []int64) (
 type LocalPathInfo struct {
 	SongID         int64
 	Duration       float64
+	FileSize       int64
 	CueSourcePath  string
 	LyricSource    string
 	FileModifiedAt *time.Time
@@ -323,7 +325,13 @@ func (r *SongRepository) ListLocalPaths(ctx context.Context) (map[string]LocalPa
 		if row.CueSourcePath != "" {
 			continue
 		}
-		info := LocalPathInfo{SongID: row.ID, Duration: row.Duration, CueSourcePath: row.CueSourcePath, LyricSource: row.LyricSource}
+		info := LocalPathInfo{
+			SongID:        row.ID,
+			Duration:      row.Duration,
+			FileSize:      row.FileSize,
+			CueSourcePath: row.CueSourcePath,
+			LyricSource:   row.LyricSource,
+		}
 		if row.FileModifiedAt.Valid {
 			t := row.FileModifiedAt.Time
 			info.FileModifiedAt = &t
@@ -597,6 +605,28 @@ func (r *SongRepository) ListByIDs(ctx context.Context, ids []int64) ([]*models.
 	if len(ids) == 0 {
 		return []*models.Song{}, nil
 	}
+	if len(ids) <= sqlBatchSize {
+		return r.listSongsByIDBatch(ctx, ids)
+	}
+
+	songs := make([]*models.Song, 0, len(ids))
+	seen := make(map[int64]struct{})
+	for batch := range slices.Chunk(ids, sqlBatchSize) {
+		matches, err := r.listSongsByIDBatch(ctx, batch)
+		if err != nil {
+			return nil, err
+		}
+		for _, song := range matches {
+			if _, exists := seen[song.ID]; !exists {
+				seen[song.ID] = struct{}{}
+				songs = append(songs, song)
+			}
+		}
+	}
+	return songs, nil
+}
+
+func (r *SongRepository) listSongsByIDBatch(ctx context.Context, ids []int64) ([]*models.Song, error) {
 	sb := songSelectBuilder().Where(sq.Eq{"id": ids})
 	query, args, err := sb.ToSql()
 	if err != nil {

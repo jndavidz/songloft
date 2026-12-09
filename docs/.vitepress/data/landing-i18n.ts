@@ -12,6 +12,7 @@ const zh: Dict = {
   'hero.cta.primary': '快速开始',
   'hero.cta.secondary': '选择安装方式',
   'hero.cta.github': 'GitHub',
+  'hero.image': 'Songloft Lynx Web 首页',
   'hero.note': '默认账号 admin / admin，仅供本地测试；对外部署请先设置强密码。',
 
   // Trust bar
@@ -25,7 +26,11 @@ const zh: Dict = {
   // Screenshots gallery
   'gallery.eyebrow': '界面一览',
   'gallery.title': '每一屏都清爽好用',
-  'gallery.subtitle': '亮色 / 暗色、桌面 / 移动，随手都好看。',
+  'gallery.subtitle': 'Lynx Web 界面实拍，覆盖桌面、平板、手机及亮暗主题。',
+  'gallery.playlists': 'Lynx Web 歌单列表',
+  'gallery.settings': 'Lynx Web 设置',
+  'gallery.library': 'Lynx Web 歌曲库',
+  'gallery.link': '查看全部界面截图',
 
   // Installer
   'install.eyebrow': '开始使用',
@@ -42,6 +47,11 @@ const zh: Dict = {
   'install.open': '打开',
   'install.docsHint': '需要更详细的步骤？查看',
   'install.docsLink': '快速开始文档',
+  'install.aiTitle': '让 AI 帮我安装',
+  'install.aiCopy': '复制安装指令',
+  'install.aiGuide': '看小白教程',
+  'install.aiPrompt': '请按 Songloft 官方安装指南 https://songloft.hanxi.cc/ai-install 一步步帮我安装 Songloft，先问我装在哪台设备，经我授权后能代办就代办、需要我操作就告诉我点哪里，装好后再问我要不要装插件或下载客户端。',
+  'install.copyFailed': '请选中下方文字手动复制',
 
   // Plugins
   'plugins.eyebrow': '插件生态',
@@ -99,6 +109,7 @@ const en: Dict = {
   'hero.cta.primary': 'Get started',
   'hero.cta.secondary': 'Choose install',
   'hero.cta.github': 'GitHub',
+  'hero.image': 'Songloft Lynx Web home screen',
   'hero.note': 'Default admin / admin is for local testing only — set a strong password before exposing it.',
 
   'trust.title': 'Deploy once, listen everywhere',
@@ -109,7 +120,11 @@ const en: Dict = {
 
   'gallery.eyebrow': 'Interface',
   'gallery.title': 'Clean and usable on every screen',
-  'gallery.subtitle': 'Light or dark, desktop or mobile — it just looks good.',
+  'gallery.subtitle': 'Lynx Web screenshots on desktop, tablet, and phone in light and dark themes.',
+  'gallery.playlists': 'Lynx Web playlists',
+  'gallery.settings': 'Lynx Web settings',
+  'gallery.library': 'Lynx Web music library',
+  'gallery.link': 'View all screenshots',
 
   'install.eyebrow': 'Get started',
   'install.title': 'Choose how to install',
@@ -125,6 +140,11 @@ const en: Dict = {
   'install.open': 'Open',
   'install.docsHint': 'Need step-by-step details? See the',
   'install.docsLink': 'Quick Start docs',
+  'install.aiTitle': 'Install with an AI assistant',
+  'install.aiCopy': 'Copy installation prompt',
+  'install.aiGuide': 'Read the beginner’s guide',
+  'install.aiPrompt': 'Please follow the official Songloft guide at https://songloft.hanxi.cc/en/ai-install to help me install Songloft step by step, starting by asking which device to use, doing what I authorize or telling me what to click, then asking if I want plugins or client downloads.',
+  'install.copyFailed': 'Select the text below to copy it manually',
 
   'plugins.eyebrow': 'Plugin ecosystem',
   'plugins.title': 'Push the limits with plugins',

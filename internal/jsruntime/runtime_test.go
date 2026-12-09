@@ -13,6 +13,59 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func TestDestroyEnvWaitsWithoutBlockingOtherEnvironments(t *testing.T) {
+	manager := NewJSEnvManager()
+	t.Cleanup(func() { _ = manager.Close() })
+	for _, id := range []string{"busy", "other"} {
+		if err := manager.CreateEnv(id, "", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env, err := manager.getEnv("busy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			env.mu.Unlock()
+		}
+	}()
+	destroyed := make(chan error, 1)
+	go func() { destroyed <- manager.DestroyEnv("busy") }()
+	select {
+	case <-env.destroyCh:
+	case <-time.After(time.Second):
+		t.Fatal("busy environment was not signaled")
+	}
+
+	probe := make(chan ProbeStatus, 1)
+	go func() { probe <- manager.HealthProbe("other") }()
+	select {
+	case status := <-probe:
+		if status != ProbeStatusHealthy {
+			t.Fatalf("other environment status = %v", status)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("destroying a busy environment blocked another environment")
+	}
+
+	env.mu.Unlock()
+	locked = false
+	select {
+	case err := <-destroyed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("environment did not close after releasing its lock")
+	}
+	if err := manager.CreateEnv("busy", "", 1); err != nil {
+		t.Fatalf("reuse closed environment ID: %v", err)
+	}
+}
+
 func TestProcessTimers_ReturnsTrue_WhenTimerFires(t *testing.T) {
 	manager := NewJSEnvManager()
 	defer manager.SignalShutdown()
@@ -264,7 +317,7 @@ func TestDoHTTPRequest_InternalFetchHeaders(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result := doHTTPRequest(server.URL, http.MethodGet, `{"X-Fetch-Timeout-Ms":"1000","X-Fetch-No-Redirect":"1","X-Custom":"kept"}`, "", false)
+	result := doHTTPRequest(nil, server.URL, http.MethodGet, `{"X-Fetch-Timeout-Ms":"1000","X-Fetch-No-Redirect":"1","X-Custom":"kept"}`, "", false)
 	if strings.Contains(result, `"error"`) {
 		t.Fatalf("doHTTPRequest returned error: %s", result)
 	}
@@ -285,7 +338,7 @@ func TestDoHTTPRequest_InternalFetchHeaders(t *testing.T) {
 	defer slowServer.Close()
 
 	start := time.Now()
-	result = doHTTPRequest(slowServer.URL, http.MethodGet, `{"X-Fetch-Timeout-Ms":"100"}`, "", false)
+	result = doHTTPRequest(nil, slowServer.URL, http.MethodGet, `{"X-Fetch-Timeout-Ms":"100"}`, "", false)
 	if !strings.Contains(result, `"error"`) {
 		t.Fatalf("expected timeout error, got: %s", result)
 	}

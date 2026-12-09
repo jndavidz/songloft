@@ -266,7 +266,7 @@ manager/scheduler 的内存 map 键，以及 `plugin_storage.plugin_entry_path` 
 - HLS 电台 song.url 强制带 `.m3u8` 后缀（`/api/v1/songs/{id}/play.m3u8`）：ExoPlayer/AVPlayer 按 URL 后缀选 MediaSource，无后缀会落到 ProgressiveMediaSource 导致直播无法播
 - 电台 `radio_mode=hls` 显式声明无后缀的 HLS 入口（含直播取流跳转）；客户端播放路径仍带 `.m3u8`，源地址按原值保存。空值按后缀识别。H.265 等源编码由支持该编码的播放器解码。
 - `radio_mode=flv` 显式声明 HTTP-FLV 电台，包括无后缀的跳转入口。自动模式识别 URL 路径上的 `.flv`。服务端保留入口 URL，通过 `/play.flv` 流式转发原始字节，Web 在支持时本地解封装。
-- 自动模式下，新增、换源及显式切回自动时会探测无已知后缀的 HTTP/HTTPS 源。每批共享 3 秒，最多并行探测 4 个源，每个响应读至多 64 字节。复用直播拉流的源地址和重定向校验。探测值单独保存，源地址或手选模式变更时失效。列表和播放读取已保存结果；已有自动电台可通过批量选择「自动」重新探测。
+- 自动模式下，新增、换源及显式选择自动时会探测无已知后缀的 HTTP/HTTPS 源。全服务最多并行探测 4 个源，每条拿到名额后限时 5 秒，每个响应读至多 64 字节，复用直播拉流的源地址和重定向校验。批量新增共用 3 秒预算。批量修改模式只接纳一个需要探测的请求，其他并发探测批次立即返回 503。接纳的批次先探测，再在事务内核对电台状态并写入模式和结果。写入前取消或状态冲突时整批保持原样。客户端按批量大小设置请求超时。探测值按源地址保存，手选模式优先。同一地址探测失败时保留已有结果，换源时清除。已有自动电台可通过批量选择「自动」重新探测。
 - `/play.m3u8` 和 `/play.flv` 要求对应的电台模式。模式不匹配时，GET 和 HEAD 都在拉源或切换播放会话前返回 404。通用 `/play` 仍按歌曲类型和电台模式分流。
 - 电台播放 GET 在拉源前记录 `radio stream requested`，请求结束后通过相同的 `request_id` 关联 `access` 日志。日志只记录 URL 路径，HEAD 和预热请求只使用常规 `access` 日志。
 - `radio_mode=audio_only` 的电台使用 `/play` 并清除 `is_video`。`/api/v1/songs/{id}/play.mp3` 可为电台显式请求 MP3，供音箱仅携带 `access_token`。两条路径经直播转码网关拉流，复用转码私网白名单和共享的 4 个转码槽位，抽取首条音轨输出 MP3。启动失败返回 HTTP 错误，`HEAD` 只返回音频响应头，旧客户端仍可使用 `radio_transcode=mp3`。
@@ -300,6 +300,7 @@ manager/scheduler 的内存 map 键，以及 `plugin_storage.plugin_entry_path` 
 - 每条为单个 IP（`192.168.1.100`）或 CIDR 网段（`192.168.1.0/24`），PUT 时 `services.ParseAllowlist` 校验，非法条目返回 400
 - 判定：`services.IsHostnameAllowedWithAllowlist(hostname, allowlist)`——外网恒放行，私网 IP 仅当命中白名单某条网段才放行；`localhost`/`.local`/空主机名仍字符串级封禁（白名单只按 IP/CIDR 匹配）
 - **影响通用 `/proxy` 与 `/proxy/transcode`**；HLS 反代（`hls.go`）仍走不带白名单的 `IsHostnameAllowed(hostname)`，不放宽其私网限制。
+- 插件出站限制（`/settings/plugin-network-restriction`）默认关闭。启用后，插件 TCP、`fetch` 和 `httpStream` 共用此名单，并在实际拨号时校验目标地址。需要代理且宿主无法确认目标地址的插件 HTTP 请求会在受限模式下被拒绝。插件凭证不可修改开关或名单。
 - 实现：`internal/services/whitelist.go`（`ParseAllowlist` / `IsHostnameAllowedWithAllowlist`）+ `internal/handlers/proxy.go`（`ProxyHandler` 持有 `*ConfigService`，config key `proxy_private_allowlist`）
 
 <a id="url-transcode"></a>
@@ -308,7 +309,7 @@ manager/scheduler 的内存 map 键，以及 `plugin_storage.plugin_entry_path` 
 
 - 业务端点：`GET /api/v1/proxy/transcode?url=&format=mp3[&bitrate=&duration=&user_agent=&referer=]`（`@Security BearerAuth`，需 token；token 作为首个查询参数，规避音箱固件把 `&` 替换为空格的坑）
 - 服务端拉取远程音频 URL，经 ffmpeg 实时转码为 mp3（CBR 320k）流式返回。供客户端播放原始格式不兼容的远程音频（如 webm/opus，songloft-org/songloft#394），客户端使用本端点获得兼容的 MP3 流
-- 不落盘、不入库、不缓存（与 no-import 语义一致；youtube 直链每次重签，缓存零收益，重播收益走入库路径）
+- 不落盘、不入库、不缓存（与 no-import 语义一致；临时直链每次重新签发，缓存零收益，重播收益走入库路径）
 - SSRF 防护：复用 `/settings/proxy-private-allowlist`，与通用 `/proxy` 同一 `IsHostnameAllowedWithAllowlist` 校验
 - 输出 mp3 CBR + `-write_xing 0` + `-map 0:a:0 -vn`：pipe 不可 seek，音箱靠字节估算时长，CBR 避免提前切歌（同 seek 流取舍）
 - 并发与 seek/均衡流共享 `seekStreamSem`（cap=4），满则 503 不排队
@@ -342,7 +343,7 @@ manager/scheduler 的内存 map 键，以及 `plugin_storage.plugin_entry_path` 
 - 缓存目录默认 `{data_dir}/music_cache/`，可通过 `PUT /api/v1/cache-manage/config` 的 `cache_dir` 字段自定义为绝对路径
 - 启动时从 `music_cache_config` 配置读取自定义目录；运行时切换目录会自动重建 LRU 索引，不迁移旧文件
 - LRU 淘汰：超出 `max_size`（默认 1GB）时按最后访问时间淘汰，`max_size=0` 表示不限制
-- **缓存落盘转码**（`transcode_format` / `transcode_quality`，`PUT /api/v1/cache-manage/config`，songloft-org/songloft#300）：默认 `""` 按上游原码落盘（YouTube .mkv/.webm、B站 .mov）；设为 `mp3/m4a/ogg/flac/wav` 后，缓存网络歌曲落盘时统一转码为该格式（适配不支持 MKV 的音频客户端）。由 `EnsureCachedFormat` 在两个播放侧产出点执行——`FinalizeCache`（流式播放 + 206 异步全量）与 `prepareSongPlayback` 的 prefetch 预热（`Get` 之后）；复用 `runFFmpeg`，转码后删原码、`cache_path` 指向新格式。缺 ffmpeg 或转码失败时**优雅降级保留原格式**。**不影响** `songs.download` 的显式格式处理（下载路径复用 `Get` 但自带 `opts.Format`，故转码逻辑只挂在播放侧，不动 `moveToCache`/`Get`）。**取舍**：`ffmpeg -vn` 会丢视频轨，故对 `is_video` 的远程歌开启后 `media=video` 投屏只得纯音频（属预期，满足 YouTube MKV→mp3 主诉求）；`EnsureCachedFormat` 内含 `cacheTranscodeTimeout`（15min）兜底，防坏源卡死永久占用 `transcodeSem`
+- **缓存落盘转码**（`transcode_format` / `transcode_quality`，`PUT /api/v1/cache-manage/config`，songloft-org/songloft#300）：默认 `""` 按上游原码落盘（如 .mkv、.webm、.mov）；设为 `mp3/m4a/ogg/flac/wav` 后，缓存网络歌曲落盘时统一转码为该格式（适配不支持 MKV 的音频客户端）。由 `EnsureCachedFormat` 在两个播放侧产出点执行——`FinalizeCache`（流式播放 + 206 异步全量）与 `prepareSongPlayback` 的 prefetch 预热（`Get` 之后）；复用 `runFFmpeg`，转码后删原码、`cache_path` 指向新格式。缺 ffmpeg 或转码失败时**优雅降级保留原格式**。**不影响** `songs.download` 的显式格式处理（下载路径复用 `Get` 但自带 `opts.Format`，故转码逻辑只挂在播放侧，不动 `moveToCache`/`Get`）。**取舍**：`ffmpeg -vn` 会丢视频轨，故对 `is_video` 的远程歌开启后 `media=video` 投屏只得纯音频；`EnsureCachedFormat` 内含 `cacheTranscodeTimeout`（15min）兜底，防坏源卡死永久占用 `transcodeSem`
 - `POST /api/v1/cache-manage/validate-dir` 可预先验证目录（自动创建 + 可写性检查 + 返回磁盘空间）
 - 同一 `CacheService` 按 `song.ID` 合并预取、显式下载的缓存读取和流式播放触发的全量补缓存。补缓存遇到进行中的任务直接返回，任务结束后先检查完整缓存。等待者可以取消，原下载取消后仍可重试。未命中的正式播放继续流式回源。
 
@@ -442,7 +443,7 @@ handler 无损降级为从头 `ServeFile`）。
 
 - **定位**：插件基础设施能力，不是主程序面向用户的功能。主程序提供 `songs.download` Bridge API，允许插件将用户自有网络存储（NAS/WebDAV/Subsonic 等）中的远程歌曲持久化到服务端本地 `music_path`，转为 `local` 类型。**此能力仅用于用户合法拥有的音乐资源，不得用于下载第三方商业音乐平台的受版权保护内容**
 - 核心服务 `SongDownloader.Download`：获取音频（缓存命中直接 copy，否则同步下载）→ 可选转码 → 路径模板渲染 → 可选元数据嵌入（所有支持的格式）→ 更新 DB（type=local）
-- **下载转码**（`SongDownloadOptions.Format` / `Quality`）：插件可传 `format`（mp3/m4a/ogg/flac/wav）+ 可选 `quality`（128/192/320），复用播放路径的 `CacheService.GetOrTranscode` 在下载时转成标准音频容器。典型用途：B 站等源产出 `.mov` 视频容器无法刮削歌词，转 mp3 后落地。`format` 为空=不转码保留源格式；转码依赖 ffmpeg，缺失/失败时优雅降级（仅 warn，保留源格式，不阻塞下载）
+- **下载转码**（`SongDownloadOptions.Format` / `Quality`）：插件可传 `format`（mp3/m4a/ogg/flac/wav）+ 可选 `quality`（128/192/320），复用播放路径的 `CacheService.GetOrTranscode` 在下载时转成标准音频容器。典型用途：部分网络音源提供 `.mov` 视频容器无法刮削歌词，转 mp3 后落地。`format` 为空=不转码保留源格式；转码依赖 ffmpeg，缺失/失败时优雅降级（仅 warn，保留源格式，不阻塞下载）
 - **URL 歌词自动拉取**：`embed_metadata=true` 且 `lyric_source=url` 时，通过 `LyricFetcher` 拉取歌词 → 主歌词写入文件标签 → 完整 payload（含翻译/罗马音）缓存到 DB → `lyric_source` 更新为 `embedded`。拉取失败仅 warn 不阻塞持久化
 - 通过 Bridge API `songs.download` 暴露给 JS 插件，权限映射到 `PermSongsWrite`
 - 官方插件 `songloft-plugin-downloader`（独立仓库 `songloft-org/songloft-plugin-downloader`）基于此 API，提供将用户自有网络存储中的远程歌曲下载到本地的功能

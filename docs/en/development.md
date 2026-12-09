@@ -12,6 +12,13 @@ The site uses a custom VitePress theme. Content comes from maintained Markdown, 
 
 ## Local preview and builds
 
+
+Use Node.js 20 or later. To build all synchronized pages, initialize their source submodules from the repository root.
+
+```bash
+git submodule update --init --depth 1 clients/player-flutter clients/player-lynx plugins/toolchain integrations/home-assistant
+```
+
 ```bash
 cd docs
 npm ci
@@ -23,6 +30,10 @@ npm run docs:preview
 ```
 
 `docs:dev` listens on `http://localhost:3030`. Both `docs:dev` and `docs:build` run `sync`, `fetch-issues`, and `swagger-to-md` before VitePress. Use `docs:preview` for built output; avoid running the dev server during a production build, which makes its watcher process large changes under `.vitepress/dist`.
+
+## GitHub Pages deployment
+
+Pages workflow runs are serialized. GitHub lets the active run finish and keeps the newest pending run. If the deployment step fails, the workflow waits 30 seconds and retries once with the same site artifact. If the retry fails, the workflow reports the failure and retains both deployment logs.
 
 ## Content sources
 
@@ -39,6 +50,8 @@ npm run docs:preview
 | `swagger-api/**` | Generated during builds, ignored | docs/swagger.json → scripts/swagger-to-md.mjs |
 | `issues/**` | Generated from GitHub, ignored | Issues labeled 文档 |
 
+Use generic names in documentation, examples, links, and screenshots. Maintain synced issues and comments on GitHub and review their rendered pages before publishing.
+
 Landing `index.md` only mounts `<Landing />`. Installation options live in `downloads.ts`, features in `features.ts`, and shared copy in `landing-i18n.ts`. Keep each `{zh,en}` pair synchronized.
 
 `repowiki` is tracked, maintained Markdown with no regeneration script in this repository. Edit relevant pages when code changes; it differs from the ignored Swagger API pages.
@@ -52,3 +65,7 @@ Edit submodule documentation in its source repository, then update the parent po
 - `scripts/swagger-to-md.mjs` converts tracked Swagger JSON to ignored API Markdown. Add handler annotations and run `make swagger` before documenting new endpoints.
 
 These steps must run before VitePress scans pages. Check `docs/.gitignore` for exact boundaries; some generated files are tracked.
+
+The site keeps VitePress heading IDs and also resolves GitHub-style heading links in repository Markdown, including the RepoWiki tables of contents.
+
+The language menu checks the pages included in the build for a translation at the matching path. When a translation is missing, it opens the target language's homepage without carrying over the article's heading fragment. This also applies to generated Swagger and Issue pages.

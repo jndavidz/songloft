@@ -3,11 +3,15 @@ package app
 import (
 	"fmt"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"path/filepath"
 	"runtime/debug"
+	"strconv"
 	"strings"
 
 	"songloft/internal/handlers"
+	"songloft/internal/mediaplayer"
 	app_middleware "songloft/internal/middleware"
 	"songloft/internal/plugincred"
 	"songloft/internal/services"
@@ -18,6 +22,39 @@ import (
 	chi_middleware "github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
 )
+
+func isAllowedOrigin(origin string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.User != nil || u.Path != "" || strings.HasPrefix(u.Host, "[") ||
+		strings.ContainsAny(origin, "?#") || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
+			return false
+		}
+	} else if strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+
+	host := strings.ToLower(u.Hostname())
+	if host == "hanxi.cc" || (strings.HasSuffix(host, ".hanxi.cc") && !strings.HasPrefix(host, ".") && !strings.Contains(host, "..")) {
+		return true
+	}
+	if u.Scheme != "http" {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.Is4() {
+		return false
+	}
+	octets := ip.As4()
+	return ip == netip.AddrFrom4([4]byte{127, 0, 0, 1}) || octets[0] == 10 ||
+		(octets[0] == 192 && octets[1] == 168) || (octets[0] == 172 && octets[1] == 16)
+}
 
 func (a *App) setupRouter() {
 	// 设置基础路由（含中间件注册）
@@ -43,6 +80,8 @@ func (a *App) setupRouter() {
 
 func (a *App) setupAPIV1Router() {
 	authHandler := handlers.NewAuthHandler(a.authService)
+	a.mediaPlayers = mediaplayer.New(a.jsPluginManager, a.db.MediaPlayerClientRepository())
+	players := handlers.NewMediaPlayersHandler(a.mediaPlayers, a.authService)
 	hlsHandler := handlers.NewHLSHandler(a.songService, a.configService)
 	videoHLSHandler := handlers.NewVideoHLSHandler(a.songService, a.cacheService)
 	songHandler := handlers.NewSongHandler(
@@ -53,7 +92,7 @@ func (a *App) setupAPIV1Router() {
 		hlsHandler,
 		a.playActivity,
 	)
-	songHandler.SetGetMusicPath(a.scanner.GetMusicPath)
+	songHandler.SetGetMusicPath(a.songService.MusicPath)
 	songHandler.SetHLSTranscodeService(a.hlsTranscodeService)
 	songHandler.SetPlayBroadcaster(&playEventBroadcastAdapter{m: a.jsPluginManager})
 	songHandler.SetLyricSearcher(a.jsPluginManager)
@@ -81,10 +120,18 @@ func (a *App) setupAPIV1Router() {
 	// 两条入口都触发同一副作用，保持 admin /configs PUT 与业务 /settings/music-path PUT 行为对齐。
 	musicPathChanged := func() { a.onMusicPathConfigChanged(scanHandler) }
 	scanHandler.SetOnMusicPathChanged(musicPathChanged)
+	if a.config.FNOS {
+		scanHandler.SetMusicPathValidator(validateFNOSMusicPath)
+		a.songService.SetScanRootValidator(validateFNOSMusicPath)
+	}
 	scanHandler.SetOnAutoScanChanged(func(cfg services.AutoScanConfig) {
 		a.autoScanner.ApplyConfig(cfg)
 	})
 	configHandler.SetOnConfigChanged(func(key string) {
+		if services.IsPluginNetworkSettingKey(key) {
+			a.jsPluginManager.RefreshNetworkRestriction()
+			return
+		}
 		switch key {
 		case "music_path":
 			musicPathChanged()
@@ -102,6 +149,7 @@ func (a *App) setupAPIV1Router() {
 	upgradeHandler := handlers.NewUpgradeHandler(a.upgradeService, a.configService, filepath.Dir(a.config.DBPath))
 	proxyHandler := handlers.NewProxyHandler(a.configService)
 	proxyHandler.SetCacheService(a.cacheService)
+	proxyHandler.SetOnPrivateAllowlistChanged(a.jsPluginManager.RefreshNetworkRestriction)
 	hlsTranscodeHandler := handlers.NewHLSTranscodeHandler(a.hlsTranscodeService, a.config.BasePath)
 
 	// 创建缓存处理器（使用 App 的 cacheService 和 configService）
@@ -149,6 +197,19 @@ func (a *App) setupAPIV1Router() {
 				a.managedHandler.RegisterRoutes(r)
 			}
 
+			r.Group(func(r chi.Router) {
+				r.Use(app_middleware.RequireMediaPlayerToken)
+				r.Get("/media-players", players.List)
+				r.Get("/media-players/events", players.Events)
+				r.Get("/media-players/{id}", players.Get)
+				r.Post("/media-players/{id}/actions", players.Control)
+				r.With(app_middleware.RequireLoginSession).Post("/media-player-client/keys", players.ClientKeys)
+				r.With(app_middleware.RequireLoginSession).Put("/media-player-client/registration", players.Register)
+				r.With(app_middleware.RequireLoginSession).Delete("/media-player-client/registration", players.Unregister)
+				r.With(app_middleware.RequireLoginSession).Post("/media-player-client/exchange", players.Exchange)
+				r.With(app_middleware.RequireLoginSession).Post("/media-player-client/command-claim", players.ClaimCommand)
+			})
+
 			// 认证相关
 			r.With(app_middleware.RequireLoginSession).Post("/auth/logout", authHandler.Logout)
 			r.With(app_middleware.RequireLoginSession).Get("/auth/tokens", authHandler.ListTokens)
@@ -195,7 +256,7 @@ func (a *App) setupAPIV1Router() {
 			r.Post("/songs/refresh-metadata/cancel", songHandler.CancelMetadataRefresh)
 
 			// 歌单管理模块
-			backupHandler := handlers.NewBackupHandler(a.backupService)
+			backupHandler := handlers.NewBackupHandler(a.backupService, a.backupMaxBytes)
 			r.Get("/playlists/export", backupHandler.ExportPlaylists)
 			r.Post("/playlists/import", backupHandler.ImportPlaylists)
 			r.Get("/playlists", playlistHandler.ListPlaylists)
@@ -272,6 +333,9 @@ func (a *App) setupAPIV1Router() {
 			r.Put("/settings/proxy-private-allowlist", proxyHandler.UpdateProxyAllowlistSetting)
 			r.Get("/settings/music-path", scanHandler.GetMusicPathSetting)
 			r.Put("/settings/music-path", scanHandler.UpdateMusicPathSetting)
+			if a.config.FNOS {
+				r.With(app_middleware.RequireLoginSession).Get("/settings/fnos-library", a.getFNOSLibrary)
+			}
 			r.Get("/settings/scan-playlist-mode", scanHandler.GetPlaylistModeSetting)
 			r.Put("/settings/scan-playlist-mode", scanHandler.UpdatePlaylistModeSetting)
 			r.Get("/settings/scan-auto-create-playlists", scanHandler.GetAutoCreatePlaylistsSetting)
@@ -291,6 +355,8 @@ func (a *App) setupAPIV1Router() {
 			r.Put("/settings/github-discovery-token", jsPluginHandler.UpdateGithubDiscoveryTokenSetting)
 			r.Get("/settings/http-proxy", jsPluginHandler.GetHttpProxySetting)
 			r.Put("/settings/http-proxy", jsPluginHandler.UpdateHttpProxySetting)
+			r.Get("/settings/plugin-network-restriction", jsPluginHandler.GetPluginNetworkRestrictionSetting)
+			r.Put("/settings/plugin-network-restriction", jsPluginHandler.UpdatePluginNetworkRestrictionSetting)
 			r.Get("/settings/github-proxy", upgradeHandler.GetGithubProxySetting)
 			r.Put("/settings/github-proxy", upgradeHandler.UpdateGithubProxySetting)
 			r.Get("/settings/plugin-keep-alive", jsPluginHandler.GetPluginKeepAliveSetting)
@@ -378,6 +444,7 @@ func (a *App) setupAPIV1Router() {
 			// 升级管理模块
 			r.Get("/upgrade/versions", upgradeHandler.GetVersions)
 			r.Get("/upgrade/check", upgradeHandler.CheckUpdate)
+			r.Get("/upgrade/web-client", upgradeHandler.CheckWebUpdate)
 			r.Post("/upgrade/start", upgradeHandler.StartUpgrade)
 			r.Post("/upgrade/upload", upgradeHandler.UploadBinary)
 			r.Post("/upgrade/upload/confirm", upgradeHandler.ConfirmUploadUpgrade)
@@ -436,59 +503,7 @@ func (a *App) setupBaseRouter() {
 
 	// CORS 中间件配置
 	a.router.Use(cors.Handler(cors.Options{
-		// 使用自定义函数验证来源，支持更灵活的域名匹配
-		AllowOriginFunc: func(r *http.Request, origin string) bool {
-			// 检查是否为空
-			if origin == "" {
-				return false
-			}
-
-			// 允许 localhost 和 127.0.0.1（任意端口）
-			if strings.HasPrefix(origin, "http://localhost") ||
-				strings.HasPrefix(origin, "http://127.0.0.1") {
-				return true
-			}
-
-			// 允许局域网段
-			if strings.HasPrefix(origin, "http://192.168.") ||
-				strings.HasPrefix(origin, "http://10.") ||
-				strings.HasPrefix(origin, "http://172.16.") {
-				return true
-			}
-
-			// 允许 hanxi.cc 主域名（HTTP 和 HTTPS）
-			if origin == "http://hanxi.cc" || origin == "https://hanxi.cc" ||
-				strings.HasPrefix(origin, "http://hanxi.cc:") ||
-				strings.HasPrefix(origin, "https://hanxi.cc:") {
-				return true
-			}
-
-			// 允许 hanxi.cc 所有子域名（HTTP 和 HTTPS，任意端口）
-			// 匹配格式：http://xxx.hanxi.cc 或 http://xxx.hanxi.cc:port
-			if strings.Contains(origin, ".hanxi.cc") {
-				if strings.HasPrefix(origin, "http://") || strings.HasPrefix(origin, "https://") {
-					// 提取域名部分（去掉协议和端口）
-					domain := origin
-					if strings.HasPrefix(domain, "http://") {
-						domain = domain[7:]
-					} else if strings.HasPrefix(domain, "https://") {
-						domain = domain[8:]
-					}
-
-					// 去掉端口号
-					if idx := strings.Index(domain, ":"); idx != -1 {
-						domain = domain[:idx]
-					}
-
-					// 检查是否以 .hanxi.cc 结尾
-					if strings.HasSuffix(domain, ".hanxi.cc") {
-						return true
-					}
-				}
-			}
-
-			return false
-		},
+		AllowOriginFunc:  func(_ *http.Request, origin string) bool { return isAllowedOrigin(origin) },
 		AllowedMethods:   []string{"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"},
 		AllowedHeaders:   []string{"Accept", "Authorization", "Content-Type"},
 		AllowCredentials: true,
@@ -499,6 +514,10 @@ func (a *App) setupBaseRouter() {
 
 	// 注册前端静态文件服务
 	a.registerWebStatic()
+	if a.config.FNOS {
+		a.router.Get("/fnos/", a.openFNOS)
+		a.router.Get("/fnos/setup", a.serveFNOSSetup)
+	}
 
 	// /music/* 和 /cover/* 静态路由已废弃:
 	// - 客户端统一通过 /api/v1/songs/{id}/play 拉本地音频文件

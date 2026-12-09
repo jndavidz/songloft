@@ -156,6 +156,12 @@ func (c *CacheService) GetOrTranscode(ctx context.Context, srcPath string, song 
 	// 抽轨（trackIndex >= 0）必须走 ffmpeg：即使容器/编码相同也要 -map 出单条音轨。
 	// CUE track 必须走 ffmpeg 提取对应时间段。
 	needsTranscode := NeedsTranscode(srcFmt, targetFormat) || bitrate > 0 || trackIndex >= 0 || isCue || normalize
+	// 显式音频转换（如 songs.download format=m4a）遇到带视频轨的 mp4 不能按“同格式”短路：
+	// NormalizeFormat 把 mp4 与 m4a 视为同一音频族，但保留视频轨的 mp4 并非纯音频容器。
+	// 仅在目标为纯音频格式且源路径属于可能含画面的容器时才探测，避免额外 ffprobe。
+	if !needsTranscode && isAudioOnlyFormat(targetFormat) && isVideoContainerCandidate(srcPath) {
+		needsTranscode = !c.canCopyAudioContainer(ctx, srcPath, targetFormat)
+	}
 	if !needsTranscode {
 		slog.Debug("transcode skipped: same format",
 			"songId", song.ID, "songFormat", song.Format,
@@ -227,6 +233,7 @@ func (c *CacheService) FindTranscodedFile(song *models.Song, targetFormat string
 	dir, _ := c.getCachePath(song.ID, "")
 	path := filepath.Join(dir, name)
 	if _, err := os.Stat(path); err == nil {
+		c.touchLRUCache(path)
 		return path, true
 	}
 	return "", false
@@ -262,6 +269,7 @@ func (c *CacheService) doTranscode(ctx context.Context, srcPath string, song *mo
 		return "", fmt.Errorf("rename transcoded file: %w", err)
 	}
 
+	c.touchLRUCache(finalPath)
 	slog.Info("transcode completed", "songId", song.ID, "format", targetFormat, "bitrate", bitrate, "trackIndex", trackIndex, "normalize", normalize, "path", finalPath)
 	return finalPath, nil
 }
@@ -452,6 +460,45 @@ func (c *CacheService) ListAudioTracks(ctx context.Context, filePath string) ([]
 		})
 	}
 	return tracks, nil
+}
+
+// isAudioOnlyFormat 判断目标格式是否要求纯音频输出（可与含视频轨的源容器区分）。
+func isAudioOnlyFormat(f string) bool {
+	switch NormalizeFormat(f) {
+	case "mp3", "m4a", "ogg", "flac", "wav":
+		return true
+	default:
+		return false
+	}
+}
+
+// canCopyAudioContainer confirms that a video container can fulfill an audio-only request.
+func (c *CacheService) canCopyAudioContainer(ctx context.Context, filePath, targetFormat string) bool {
+	cmd := mediaexec.FFprobe(ctx, c.resolveFFprobePath(), "-v", "quiet", "-print_format", "json",
+		"-show_format", "-show_streams", filePath)
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	var probe FFProbeOutput
+	if err := json.Unmarshal(out, &probe); err != nil || hasRealVideoStream(&probe) {
+		return false
+	}
+	source := probeFormatName(filePath, &probe)
+	target := NormalizeFormat(targetFormat)
+	// A raw AAC stream shares the historical m4a alias but needs an MP4 container.
+	if target == "m4a" && source != "m4a" {
+		return false
+	}
+	if NormalizeFormat(source) != target {
+		return false
+	}
+	for _, stream := range probe.Streams {
+		if stream.CodecType == "audio" {
+			return true
+		}
+	}
+	return false
 }
 
 // isWebFriendlyCopyCodec 判断音频编码是否可无损 remux 进 m4a 容器并被 Web 原生播放。

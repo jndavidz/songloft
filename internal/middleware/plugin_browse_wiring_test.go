@@ -27,7 +27,7 @@ func newBrowseHarness(t *testing.T) *scopeHarness {
 		&models.Config{Key: "jwt_secret", Value: testJWTSecret}); err != nil {
 		t.Fatalf("seed jwt_secret: %v", err)
 	}
-	authSvc, err := services.NewAuthService(mdb.ConfigRepository(), mdb.TokenRepository(), "admin", "password")
+	authSvc, err := services.NewAuthService(mdb, "admin", "password")
 	if err != nil {
 		t.Fatalf("NewAuthService: %v", err)
 	}

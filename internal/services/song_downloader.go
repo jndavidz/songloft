@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,15 +12,25 @@ import (
 	"sync"
 	"time"
 
+	"songloft/internal/fileutil"
 	"songloft/internal/httputil"
 	"songloft/internal/models"
 )
 
+// AutoDownloadRule 自动下载时应用的格式转换规则（由插件通过 bridge API 注册）。
+// sources 命中歌曲源格式时使用 target/quality；顺序即优先级。
+type AutoDownloadRule struct {
+	Sources []string `json:"sources"`
+	Target  string   `json:"target"`
+	Quality string   `json:"quality"`
+}
+
 // AutoDownloadConfig 自动下载配置（由插件通过 bridge API 注册）
 type AutoDownloadConfig struct {
-	Enabled       bool   `json:"enabled"`
-	PathTemplate  string `json:"path_template"`
-	EmbedMetadata bool   `json:"embed_metadata"`
+	Enabled       bool               `json:"enabled"`
+	PathTemplate  string             `json:"path_template"`
+	EmbedMetadata bool               `json:"embed_metadata"`
+	ConvertRules  []AutoDownloadRule `json:"convert_rules"`
 }
 
 // SongDownloadOptions 下载选项
@@ -34,6 +43,9 @@ type SongDownloadOptions struct {
 	Format string `json:"format"`
 	// Quality 目标码率（128/192/320）。空/其他=默认最高质量。Format 为空时忽略。
 	Quality string `json:"quality"`
+	// AutoDownload 标记本次下载来自缓存完成后的自动下载。此时 Format 为空会在
+	// 读取到最新歌曲记录后按插件下发的 convert_rules 匹配，而不是使用调用方快照。
+	AutoDownload bool `json:"-"`
 }
 
 // SongDownloadResult 下载结果
@@ -118,24 +130,46 @@ func (d *SongDownloader) Download(ctx context.Context, songID int64, opts SongDo
 		return nil, fmt.Errorf("acquire audio: %w", err)
 	}
 
+	ext := filepath.Ext(srcPath)
+	if opts.AutoDownload && opts.Format == "" {
+		source := songSourceFormat(song)
+		if source == "" {
+			// 后台探测尚未回填时，使用实际取得的缓存文件扩展名。
+			source = normalizeAudioFormat(ext)
+		}
+		opts.Format, opts.Quality = matchAutoDownloadRule(source, d.GetAutoDownloadConfig().ConvertRules)
+	}
+
 	// 可选转码：Format 非空时把源文件转成目标格式（复用播放路径的 GetOrTranscode，
 	// 内部含同格式短路、缓存命中、inflight 去重、LRU、并发串行化）。ffmpeg 缺失或
 	// 转码失败时优雅降级——仅告警并保留源格式，绝不阻塞下载（如 Bundle/移动端无 ffmpeg）。
 	if opts.Format != "" {
 		bitrate := ParseBitrate(opts.Quality) // 仅认 128/192/320，其余为 0（默认最高质量）
-		tcPath, terr := d.cacheService.GetOrTranscode(ctx, srcPath, song, opts.Format, bitrate, -1, false)
+		// 自动下载由缓存完成回调触发，回调只给 60s；转码排队很容易耗尽它。转码使用
+		// 脱离回调期限的独立预算，超时后仍保留足够时间回退原格式并完成写库。
+		tcCtx := ctx
+		if opts.AutoDownload {
+			var cancel context.CancelFunc
+			tcCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), autoDownloadTranscodeTimeout)
+			defer cancel()
+		}
+		tcPath, terr := d.cacheService.GetOrTranscode(tcCtx, srcPath, song, opts.Format, bitrate, -1, false)
 		if terr != nil {
 			slog.Warn("download: transcode failed, keeping original format",
 				"songId", songID, "format", opts.Format, "error", terr)
 		} else if tcPath != srcPath {
-			// 实际发生了转码（非同格式短路）：改用转码产物，并清空 Format 让其回退到
-			// 新扩展名重新判定，避免播放期按旧格式（如 mov）误判再转一次。
 			srcPath = tcPath
-			song.Format = ""
+			ext = filepath.Ext(srcPath)
+			song.Format = normalizeAudioFormat(ext)
+			song.IsVideo = false
+		} else if strings.EqualFold(ext, ".mp4") && NormalizeFormat(opts.Format) == "m4a" {
+			// GetOrTranscode 已确认是可直接复制的纯音频 MP4。
+			ext = ".m4a"
+			song.Format = "m4a"
+			song.IsVideo = false
 		}
 	}
 
-	ext := filepath.Ext(srcPath) // 转码后重新取扩展名，自然得到 .mp3 等目标格式
 	rendered := tpl.Render(song)
 	relPath := filepath.FromSlash(rendered) + ext
 	destPath := filepath.Join(targetDir, relPath)
@@ -144,13 +178,8 @@ func (d *SongDownloader) Download(ctx context.Context, songID int64, opts SongDo
 		return nil, fmt.Errorf("mkdir: %w", err)
 	}
 
-	// 目标已存在（不同歌曲渲染出同一路径，如同名不同版本）时追加序号，避免
-	// copyFile 直接覆盖，导致批量下载"成功 N 首却只剩 M 个文件"（issue #265）。
-	// 下载入口只接受 remote 歌曲（下载后转 local），故同一路径必是另一首歌，
-	// 不会把同一首歌的重复下载误判为冲突。
-	destPath = uniqueDestPath(destPath)
-
-	if err := copyFile(srcPath, destPath); err != nil {
+	destPath, err = copyDownloadFile(srcPath, destPath)
+	if err != nil {
 		return nil, fmt.Errorf("copy to target: %w", err)
 	}
 
@@ -172,19 +201,41 @@ func (d *SongDownloader) Download(ctx context.Context, songID int64, opts SongDo
 		slog.Debug("download: metadata embed", "songId", songID, "status", status)
 	}
 
-	song.Type = models.TypeLocal
-	song.FilePath = destPath
-	song.URL = ""
-	song.SourceData = ""
-	song.CachePath = ""
-	if err := d.songService.Update(ctx, song); err != nil {
-		return nil, fmt.Errorf("update song: %w", err)
+	// 写库与转码使用各自的独立预算：转码超时后原格式文件已经写出，若复用同一个
+	// 已到期的 context，Update 会失败并留下「文件在音乐库、曲库仍是 remote」的
+	// 不一致状态。写库失败时删除本次写出的文件，保证文件与记录原子一致。
+	persistCtx := ctx
+	if opts.AutoDownload {
+		var cancel context.CancelFunc
+		persistCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), autoDownloadPersistTimeout)
+		defer cancel()
+	}
+	if err := d.commitDownload(persistCtx, song, destPath); err != nil {
+		return nil, err
 	}
 
 	return &SongDownloadResult{
 		Path:   destPath,
 		Status: "ok",
 	}, nil
+}
+
+// commitDownload 把下载结果写回曲库（type=local + 目标路径）。
+// 写库失败时删除本次写出的文件，避免文件已落盘但曲库仍是 remote。
+func (d *SongDownloader) commitDownload(ctx context.Context, song *models.Song, destPath string) error {
+	song.Type = models.TypeLocal
+	song.FilePath = destPath
+	song.URL = ""
+	song.SourceData = ""
+	song.CachePath = ""
+	if err := d.songService.Update(ctx, song); err != nil {
+		if rmErr := os.Remove(destPath); rmErr != nil && !os.IsNotExist(rmErr) {
+			slog.Warn("download: remove file after db update failed",
+				"songId", song.ID, "path", destPath, "error", rmErr)
+		}
+		return fmt.Errorf("update song: %w", err)
+	}
+	return nil
 }
 
 // resolveTargetDir 解析目标目录并验证安全性。
@@ -225,6 +276,15 @@ func (d *SongDownloader) resolveTargetDir(targetDir string) (string, error) {
 // 音频拉取本身的防线是 StallReader 停滞检测(持续推进即不掐),而非固定总超时;
 // 故此处放得很宽(30min),避免慢速梯子下的大文件在下载完成前被整体预算掐断。(issue #265)
 const downloadAcquireTimeout = 30 * time.Minute
+
+// autoDownloadTranscodeTimeout 自动下载转码的独立预算。
+// 缓存完成回调只给 60s，大文件转码与转码排队经常超出；使用脱离回调期限的预算，
+// 让转码超时后仍能为原格式回退和写库保留时间。
+var autoDownloadTranscodeTimeout = 15 * time.Minute
+
+// autoDownloadPersistTimeout 自动下载写库的独立预算，和转码预算分离，
+// 避免转码超时后文件已写出、写库却因 context 到期而失败。
+const autoDownloadPersistTimeout = 30 * time.Second
 
 // acquireAudio 获取音频文件路径（缓存命中或同步下载）。
 func (d *SongDownloader) acquireAudio(ctx context.Context, song *models.Song) (string, error) {
@@ -269,9 +329,12 @@ func (d *SongDownloader) TryAutoDownload(ctx context.Context, song *models.Song)
 		return
 	}
 
+	// 规则匹配放到 Download 内、读取最新歌曲记录之后：缓存完成时的元数据回填
+	// 可能刚刚补写 song.Format，调用方手里的 song 仍是回填前快照。
 	result, err := d.Download(ctx, song.ID, SongDownloadOptions{
 		PathTemplate:  config.PathTemplate,
 		EmbedMetadata: config.EmbedMetadata,
+		AutoDownload:  true,
 	})
 	if err != nil {
 		slog.Warn("auto-download failed", "songID", song.ID, "title", song.Title, "error", err)
@@ -280,39 +343,25 @@ func (d *SongDownloader) TryAutoDownload(ctx context.Context, song *models.Song)
 	slog.Info("auto-download completed", "songID", song.ID, "title", song.Title, "path", result.Path)
 }
 
-// uniqueDestPath 返回一个不与现有文件冲突的路径：若 path 已存在，则在扩展名前
-// 追加 " (2)"、" (3)"… 直到找到空位（如 "Song.mp3" → "Song (2).mp3"）。
-func uniqueDestPath(path string) string {
-	if _, err := os.Stat(path); err != nil {
-		return path // 不存在（或无法探测，交由 copyFile 报错）→ 直接用
-	}
-	ext := filepath.Ext(path)
-	base := strings.TrimSuffix(path, ext)
-	for i := 2; i < 10000; i++ {
-		candidate := fmt.Sprintf("%s (%d)%s", base, i, ext)
-		if _, err := os.Stat(candidate); err != nil {
-			return candidate
-		}
-	}
-	return path
-}
-
-// copyFile 复制文件。
-func copyFile(src, dst string) error {
+// copyDownloadFile atomically claims a distinct library path for each download.
+func copyDownloadFile(src, dst string) (string, error) {
 	in, err := os.Open(src)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer in.Close()
 
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
+	ext := filepath.Ext(dst)
+	base := strings.TrimSuffix(dst, ext)
+	candidate := dst
+	for n := 2; ; n++ {
+		err := fileutil.CopyReaderExclusive(in, candidate, 0666)
+		if err == nil {
+			return candidate, nil
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+		candidate = fmt.Sprintf("%s (%d)%s", base, n, ext)
 	}
-	defer out.Close()
-
-	if _, err := io.Copy(out, in); err != nil {
-		return err
-	}
-	return out.Close()
 }

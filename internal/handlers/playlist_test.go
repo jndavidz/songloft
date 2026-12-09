@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"songloft/internal/database"
@@ -112,6 +113,37 @@ func TestGetPlaylist(t *testing.T) {
 	if rr.Code != http.StatusOK {
 		t.Errorf("handler returned wrong status code: got %v want %v", rr.Code, http.StatusOK)
 	}
+	var empty map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &empty); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := empty["total_duration"]; ok {
+		t.Fatal("empty playlist should omit total_duration")
+	}
+
+	ctx := context.Background()
+	var songIDs []int64
+	for i, duration := range []float64{61.25, 252.5, 0} {
+		song := &models.Song{Title: fmt.Sprintf("Track %d", i), Type: models.TypeLocal, Duration: duration}
+		if err := env.songs.Create(ctx, song); err != nil {
+			t.Fatal(err)
+		}
+		songIDs = append(songIDs, song.ID)
+	}
+	if _, _, err := svc.AddSongs(ctx, playlist.ID, songIDs); err != nil {
+		t.Fatal(err)
+	}
+	req = newRouteRequest("GET", "/api/v1/playlists/"+id+"?limit=1", nil, map[string]string{"id": id})
+	rr = httptest.NewRecorder()
+	handler.GetPlaylist(rr, req)
+
+	var detail models.Playlist
+	if err := json.Unmarshal(rr.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if detail.TotalDuration != 313.75 || detail.SongCount != 3 {
+		t.Fatalf("detail duration = %v, song count = %v; want 313.75 and 3", detail.TotalDuration, detail.SongCount)
+	}
 }
 
 func TestGetPlaylistNotFound(t *testing.T) {
@@ -162,6 +194,42 @@ func TestCreatePlaylistInvalidJSON(t *testing.T) {
 	if rr.Code != http.StatusBadRequest {
 		t.Errorf("handler returned wrong status code: got %v want %v", rr.Code, http.StatusBadRequest)
 	}
+}
+
+func TestCreatePlaylistRetriesWithTheSameRequestID(t *testing.T) {
+	env := newPlaylistHandlerEnv(t)
+	handler := NewPlaylistHandler(env.newService(), nil)
+	const body = `{"type":"normal","name":"Queue","request_id":"queue-test"}`
+	create := func(payload string, status int) models.Playlist {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		handler.CreatePlaylist(rec, httptest.NewRequest("POST", "/api/v1/playlists", strings.NewReader(payload)))
+		if rec.Code != status {
+			t.Fatalf("status = %d, want %d: %s", rec.Code, status, rec.Body)
+		}
+		var playlist models.Playlist
+		if status == http.StatusCreated {
+			if err := json.Unmarshal(rec.Body.Bytes(), &playlist); err != nil || playlist.ID <= 0 {
+				t.Fatalf("invalid creation response: %s, %v", rec.Body, err)
+			}
+		}
+		return playlist
+	}
+
+	first := create(body, http.StatusCreated)
+	second := create(body, http.StatusCreated)
+	if first.ID != second.ID {
+		t.Fatalf("created IDs %d and %d", first.ID, second.ID)
+	}
+	create(`{"type":"normal","name":"Different","request_id":"queue-test"}`, http.StatusConflict)
+	create(`{"type":"normal","name":"Queue","request_id":"other-request"}`, http.StatusConflict)
+	create(`{"type":"normal","name":"Queue","request_id":"invalid request ID"}`, http.StatusBadRequest)
+	if err := env.playlists.Delete(t.Context(), first.ID); err != nil {
+		t.Fatal(err)
+	}
+	create(body, http.StatusConflict)
+	// The unrelated request ID was rolled back along with its name conflict.
+	create(`{"type":"normal","name":"Different","request_id":"other-request"}`, http.StatusCreated)
 }
 
 func TestUpdatePlaylist(t *testing.T) {
@@ -263,6 +331,42 @@ func TestAddSongToPlaylist(t *testing.T) {
 
 	if rr.Code != http.StatusOK {
 		t.Errorf("handler returned wrong status code: got %v want %v", rr.Code, http.StatusOK)
+	}
+}
+
+func TestAddLargeQueueToPlaylist(t *testing.T) {
+	env := newPlaylistHandlerEnv(t)
+	svc := env.newService()
+	handler := NewPlaylistHandler(svc, nil)
+	playlist := createTestPlaylist(t, svc, &models.Playlist{Type: models.PlaylistTypeNormal, Name: "Long queue"})
+	ctx := context.Background()
+	first := &models.Song{Type: models.TypeLocal, Title: "First"}
+	last := &models.Song{Type: models.TypeLocal, Title: "Last"}
+	for _, song := range []*models.Song{first, last} {
+		if err := env.songs.Create(ctx, song); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Cross SQLite's variable limit without creating thousands of unused fixtures.
+	ids := make([]int64, 32_767)
+	for i := range ids {
+		ids[i] = int64(i) + 10_000
+	}
+	ids[0], ids[len(ids)-2], ids[len(ids)-1] = last.ID, first.ID, last.ID
+	body, err := json.Marshal(map[string][]int64{"song_ids": ids})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strconv.FormatInt(playlist.ID, 10)
+	request := newRouteRequest(http.MethodPost, "/api/v1/playlists/"+id+"/songs", body, map[string]string{"id": id})
+	response := httptest.NewRecorder()
+	handler.AddSongToPlaylist(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("add queue: status %d, response %s", response.Code, response.Body)
+	}
+	order, err := svc.SongIDsOrdered(ctx, playlist.ID, "position", "asc")
+	if err != nil || !slices.Equal(order, []int64{last.ID, first.ID}) {
+		t.Fatalf("saved order %v, error %v", order, err)
 	}
 }
 

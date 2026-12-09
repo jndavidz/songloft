@@ -33,7 +33,7 @@ func newCredentialEnvWithSeed(t *testing.T, seed func(repo *database.JSPluginRep
 	}); err != nil {
 		t.Fatalf("seed jwt_secret: %v", err)
 	}
-	auth, err := services.NewAuthService(mdb.ConfigRepository(), mdb.TokenRepository(), "admin", "password")
+	auth, err := services.NewAuthService(mdb, "admin", "password")
 	if err != nil {
 		t.Fatalf("NewAuthService: %v", err)
 	}

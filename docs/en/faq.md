@@ -32,6 +32,7 @@ A:
 - **Linux**: x86_64, ARM64, ARMv7
 - **macOS**: x86_64 (Intel), ARM64 (Apple Silicon)
 - **Windows**: x86_64, ARM64
+- **Android (Termux)**: ARM64, Android 7.0+. See the [release package list](release-packages.md).
 
 **Flutter client**:
 - Android, iOS, macOS, Windows, Linux, Web (6 platforms)
@@ -156,6 +157,17 @@ docker run -d -e BASE_PATH=/songloft ...
 
 **Nginx configuration example**:
 ```nginx
+# http context
+limit_req_zone $binary_remote_addr zone=songloft_login:10m rate=10r/m;
+
+# server context
+location = /songloft/api/v1/auth/login {
+    limit_req zone=songloft_login burst=10 nodelay;
+    limit_req_status 429;
+    proxy_pass http://127.0.0.1:58091;
+    proxy_set_header Host $host;
+}
+
 location /songloft/ {
     proxy_pass http://127.0.0.1:58091;
     proxy_read_timeout 52w;
@@ -165,12 +177,24 @@ location /songloft/ {
 }
 ```
 
-Once configured, you can access it at `http://your-domain/songloft/`. The Flutter embedded mode automatically detects the sub path from `<base href>`.
+Once configured, you can access it at `http://your-domain/songloft/`. The bundled Lynx Web UI uses the deployment subpath for same-origin API and asset requests.
+
+Apply login rate limiting at the client-facing Nginx entry point. In this example, the backend sees a loopback peer and exempts it from its own limiter. Use a firewall or port binding to keep direct backend access off the public network. When another proxy or CDN is in front of Nginx, configure trusted addresses there so the limit uses the visitor IP.
+
+### Q: How do I restore playlists after moving the music library?
+
+Scan the files in the new library first, then import the playlist JSON in your client’s data settings. Standalone local tracks exported from within the library root carry their full relative paths. Keep the directory structure under the root so the server can match tracks by relative path, file size and duration.
+
+For older backups without relative paths, submit the original library root as `source_music_path` to `POST /api/v1/playlists/import`. Use the same path style as `file_path` in the backup. Import merges playlists with the same name and reports unmatched local tracks and entries already in the target playlist in the skipped count. See the [playlist API](repowiki/API%20接口参考/歌单%20API.md#post-apiv1playlistsimport).
+
+### Q: How do I change the playlist backup size limit?
+
+Playlist backup import and export share a JSON size limit of 256 MiB by default. Set the positive integer environment variable `SONGLOFT_PLAYLIST_BACKUP_MAX_MIB` and restart the server to adjust it. An oversized backup receives HTTP 413. Allow the corresponding upload size and multipart overhead at any reverse proxy, preferably on the backup import path.
 
 ### Q: What's the difference between the full version and the lite version?
 
 A:
-- **Full version** (default): Embeds the Flutter Web frontend into the Go binary, so you can use the web interface directly by visiting the backend address.
+- **Full version** (default): Embeds the Lynx Web frontend into the Go binary, so you can use the web interface directly by visiting the backend address.
 - **Lite version** (`-tags lite`): Does not include the frontend and provides only the API service. You need to deploy the frontend separately or use a client.
 
 ## Configuration & Running
@@ -307,7 +331,7 @@ A: Some radio source sites use Referer / User-Agent hotlink protection, or are b
 - Private addresses remain blocked, and the resource proxy private allowlist does not apply to HLS. Reopen the stream after a server restart to obtain fresh proxy links.
 - Trade-off: **all segments go through the server's bandwidth**, so mind the traffic cost. Turn it off when not needed (it's off by default, in which case the radio `.m3u8` is pulled directly from the source by the client).
 
-### Q: How do I play a live stream with no `.m3u8` suffix, such as Migu IPTV?
+### Q: How do I play a live stream with no `.m3u8` suffix?
 
 When adding or editing a radio station, keep the original stream URL and select **HLS** under **Radio playback mode**. Enable **Video content** to see the picture. The client decodes H.265 (HEVC), so support depends on the device and browser.
 
@@ -323,11 +347,9 @@ A: After adding or modifying music files, scan them before they appear in the li
 
 ### Q: How does the Flutter client connect to the backend?
 
-A:
-- **Embedded mode** (Web): Flutter Web is embedded in the Go backend and automatically uses the same-origin address — no configuration needed.
-- **Standalone deployment mode**: Enter the backend server address on the login page (e.g., `http://192.168.1.100:58091`); the address is saved automatically.
+Enter the server address (for example, `http://192.168.1.100:58091`) on the sign-in page of a native Flutter client in remote mode or a standalone Flutter Web instance. A Flutter Web build explicitly built in embedded mode uses the same-origin API. Flutter Bundle also supports [local mode](bundle-mode.md).
 
-### Q: On Firefox, small controls in the Web client aren't clickable / clicks are offset. What should I do?
+### Q: What should I do if clicks are offset in Flutter Web on Firefox?
 
 A: This is a **known click hit-test coordinate offset issue with Flutter Web (the CanvasKit rendering engine) on Firefox-family browsers** (see [flutter/flutter#182764](https://github.com/flutter/flutter/issues/182764), [flutter/flutter#117531](https://github.com/flutter/flutter/issues/117531)). It is rendering-engine/browser-layer behavior, not a Songloft resolution-adaptation problem. Typical symptoms: large settings items can be toggled but small controls can't be hit; JS plugin pages (native HTML) are unaffected.
 
@@ -345,7 +367,7 @@ A:
 
 ### Q: What should I do if I get a Token storage error on macOS?
 
-A: Flutter's `secure_storage` may be unable to use the Keychain in an unsigned sandbox environment on macOS. Songloft has a built-in fallback mechanism that automatically falls back to `SharedPreferences` storage, without affecting normal usage.
+Current Flutter builds store session tokens in `SharedPreferences`. If you're running an older build that reports a Keychain error, update the Flutter client and sign in again.
 
 ### Q: How do I add network songs or internet radio?
 
@@ -418,7 +440,8 @@ A: **No, it's not required.** Songloft uses a pure Go library (`hanxi/tag`) to e
 
 A:
 - **Backend development**: Go 1.26+
-- **Frontend development**: Flutter 3.41+ / Dart 3.7+
+- **Lynx Web**: Node.js 22 and pnpm 11.15.1 for the default embedded web UI
+- **Flutter client**: Flutter 3.41+ / Dart 3.7+
 - **Android builds**: You must first accept the SDK licenses with `sdkmanager --licenses`
 
 ---

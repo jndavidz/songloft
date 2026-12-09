@@ -145,6 +145,7 @@ cd clients/player && flutter run -d chrome --dart-define=DEPLOY_MODE=embedded
 
 ## 文档规范（铁律）
 
+- 文档、示例和截图使用通用名称，不展示第三方音乐平台或已要求隐去的设备品牌名称和商标。
 - **中英双语**：`README.md` ↔ `README.en.md`，`AGENTS.md` ↔ `AGENTS.en.md`，`docs/<name>.md` ↔ `docs/en/<name>.md`。新增/修改/删除内容、结构或链接都必须同步另一版本；改前先确认对应文件存在，例外须是有意为之
 - **文档站**：改前读 [docs/development.md](docs/development.md)。`quick-start` / `changelog` 由根 `README` / `CHANGELOG` 生成，禁止手改；子模块同步页去源仓库改再 bump 指针；`docs/repowiki/` 是入库的手工文档，直接改
 
@@ -176,7 +177,7 @@ cd clients/player && flutter run -d chrome --dart-define=DEPLOY_MODE=embedded
 - Lynx 插件用 `@songloft/lynx-plugin-sdk` 与 `NativeModules.SongloftPluginBridge`，不使用 `window.SongloftPlugin`
 - 权限：manifest 的 `permissions` 由运行时校验；**新增权限必须同步宿主 `AllPermissions`、toolchain `VALID_PERMISSIONS`、脚手架 `AVAILABLE_PERMISSIONS` 三处**。`net` 不覆盖 `net:insecure-tls`
 - 后台 pump 必须事件驱动（`asyncSignal` + `GetNextTimerDeadline`），不要退回固定轮询；`executeInEnv` 返回时必须 `signalAsync`
-- UDP/TCP 各自独立计每插件 8 个 socket 配额，活跃 socket 阻止空闲驱逐；TCP 仅允许私有/回环/链路本地地址，数据为 base64
+- UDP/TCP 各自独立计每插件 8 个 socket 配额，活跃 socket 阻止空闲驱逐；TCP 数据为 base64。插件 TCP、`fetch`、`httpStream` 共用默认关闭的出站限制及私网代理白名单。启用时直连使用已检验的地址，HTTP 重定向沿用同一策略
 - 歌词/封面提供者（`songloft.lyrics` / `songloft.covers`）无需权限，first-match-wins，注册在空闲驱逐后不丢失
 - 完整 API、模板与宿主实现约束见[插件开发指南](docs/js-plugin-development-guide.md)；私有源认证见[插件源制作](docs/plugin_registry.md#私有源认证)
 

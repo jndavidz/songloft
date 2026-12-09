@@ -10,6 +10,171 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 
 ## Entries
 
+### Review documentation sources and generated output together
+
+- At main repository baseline `a7edcaa`, the documentation build copied labeled GitHub issues and comments directly. The published plugin collection included a third-party platform name that a scan of tracked Markdown alone could not find.
+- Update the synced issues and comments on GitHub. Check sources, rendered HTML, exported Markdown, and the LLM index to review material imported from outside the repository. Seen 1× (2026-12-08). [Documentation sources](docs/en/development.md)
+
+### Check tables of contents and API model links in rendered HTML
+
+- At root baseline `4619c80`, the documentation build succeeded, but checking its HTML found two broken link patterns. RepoWiki used GitHub-style heading fragments, and the Swagger generator relied on disabled heading attribute syntax for model links.
+- Validate both pages and fragment IDs in the built site, including same-page contents and cross-page model references. Keep existing VitePress IDs, add GitHub-style heading aliases, and emit explicit model anchors. Seen 1× (2026-12-08).
+- The same audit found that the default language menu generated nonexistent translation URLs for 24 single-language pages. Check the build's page list and use the target language's homepage when a translation is missing. All 197 built pages passed local link checks, and clicking the language menu in Chrome's desktop and mobile viewports confirmed both translated-page and homepage navigation.
+
+### Use finished audio files for library smoke tests
+
+- After a fresh installation, scan audio that finished copying at least 10 seconds ago. For generated fixtures, backdate their modification time and verify both the scan result and the playback endpoint. Songloft skips recent writes to avoid importing incomplete tracks.
+- While verifying the AI installation guide's Compose example at repository baseline `6847287`, the cached development image `sha256:618e702a7d01d420774673ad6ee3feb911640d728311e6d1d844ee990f897847` on Linux skipped a freshly generated WAV. After backdating the fixture by one minute, the same read-only mount imported the file and returned a WAV stream. The library survived container recreation. Seen 1× (2026-12-08).
+
+### Verify plugin manifests through the real scaffolding wizard
+
+- When changing the scaffolder, use the actual wizard to generate the affected templates and run the builder against their manifests. Check the fields written by template overlays and the wizard's generated entry path.
+- At `plugin-toolchain` baseline `bded4c3`, the Lynx manifest replaced the selected `persistent-storage` permission with `storage`. The wizard also accepted `1audit_lynx`, which the builder rejected. After the fix, generating Lynx, Vanilla, and Vue projects confirmed that selected permissions reached the manifest and ZIP, the wizard rejected invalid entry paths, and directory names starting with a digit received valid default entry paths. Seen 1× (2026-12-08).
+
+### Verify plugin packaging against the host's permission checks
+
+- Use the host's `AllPermissions` and runtime checks as the source of truth for permission names. The toolchain warns about unknown names and still rejects non-string or empty permission values during manifest validation. Check the host's actual matching behavior before documenting the scope of a wildcard.
+- The CLI at `plugin-toolchain` baseline `bded4c3` rejected plugins declaring `events`. With the fix, both build and validation warn and succeed, and the ZIP preserves the original declarations. A matching test against host baseline `f7430af` confirmed that `fs.*` grants `fs`. The music library and external directories require `fs:music` and `fs:external`, respectively. Seen 1× (2026-12-08). [Issue](https://github.com/songloft-org/plugin-toolchain/issues/10)
+
+### Use Android's system DNS in Termux releases
+
+- The logs in [songloft-org/songloft#618](https://github.com/songloft-org/songloft/issues/618) show a refused query to `[::1]:53` for the device vendor’s account service domain. On an Android 14 emulator without `/etc/resolv.conf`, the static Linux build at `a07d8c4` reproduced the same error through a JS plugin's `fetch` call.
+- Build for Termux with the Android NDK and CGO enabled. Check that both ARM64 release binaries link to Android's `linker64` and `getaddrinfo`. On the same emulator, the Android x86_64 build reached the device vendor’s account service domain over HTTPS and received HTTP 200. Forcing the Go resolver reproduced the failure. ARM64 Termux device testing is pending. Seen 1× (2026-12-06).
+- The first release run at `30bf767` failed on the Ubuntu 26.04 runner because `sdkmanager` was missing from `PATH`. Use `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager` to install the pinned NDK version. [First release run](https://github.com/songloft-org/songloft/actions/runs/47610397701/job/145959199975)
+
+### Check download endpoints and service-account permissions for self-hosted Windows packaging
+
+- On the self-hosted machine for the Windows Flutter Bundle at `4740c15`, the GitHub Release asset request succeeded. Requests to Google's Flutter storage and `proxy.golang.org` timed out. Check the toolchain endpoints, package registries, and pinned SDK version from the build host before registration.
+- The runner's `.env` uses the CFUG mirror listed in Flutter's docs and Goproxy.cn. The Windows machine received HTTP 200 from the CFUG index and the Go module and checksum database paths on Goproxy.cn. All three native MSVC tests for Flutter submodule `bb16282` passed. Seen 1× (2026-12-05). [Flutter mirror documentation](https://docs.flutter.dev/community/china)
+- The Node download was slow on the first smoke build. The retry used prewarmed Node and Go caches with the same versions and official checksums as the hosted build. The previous shared FFmpeg artifact was about 75 MB, and the Windows x64 ZIP was about 8 MB. The Windows job downloads its ZIP and the shared resolution manifest. [GitHub-hosted build](https://github.com/songloft-org/songloft/actions/runs/47486767974/job/145573826534)
+- During the self-hosted smoke build, concatenating `file://` and the command-line path made the FFmpeg resolver's entry check false on Windows. The process exited successfully without creating the manifest. Convert the entry path with `pathToFileURL` and test the CLI from a path containing spaces. The Windows extraction step uses Git Bash's `unzip`. [Self-hosted smoke build](https://github.com/songloft-org/songloft/actions/runs/47492128795/attempts/2)
+- Flutter creates plugin symlinks after resolving Dart dependencies. Check this by creating a symlink with Dart under the runner service account. The check passed after granting `SeCreateSymbolicLinkPrivilege` to `LOCAL SERVICE` and restarting the runner. [Flutter dependency failure log](https://github.com/songloft-org/songloft/actions/runs/47494465138/attempts/1)
+- `smtc_windows` builds a Rust library through Cargokit. The self-hosted build initially reported `MSB8066`. Replaying the `smtc_windows_cargokit` target with CMake and `/v:normal` under the runner service account revealed `rustup not found in PATH`. Set up a dedicated MSVC Rust toolchain and use the same account to compile and run a Rust program. [Windows build failure log](https://github.com/songloft-org/songloft/actions/runs/47494465138/attempts/2)
+- MSVC on the Chinese-language Windows host read BOM-less UTF-8 source using code page 936 and reported `C4819` for `flutter_window.cpp`. With `CL=/utf-8` on the runner, a C++ compile under the service account confirmed the expected code points for a literal containing Chinese characters and emoji. [Windows compiler failure log](https://github.com/songloft-org/songloft/actions/runs/47494465138/attempts/3) · [MSVC encoding option](https://learn.microsoft.com/en-us/cpp/build/reference/utf-8-set-source-and-executable-character-sets-to-utf-8?view=msvc-170)
+- The Windows Flutter Bundle at `a92e5ce` completed the full build and three native tests on `songloft-release-win-x64`. The uploaded ZIP includes the Flutter application, Go backend, WebView test program, FFmpeg, and FFprobe. [Windows self-hosted smoke build](https://github.com/songloft-org/songloft/actions/runs/47494465138/job/145634764066)
+
+### Verify the Windows Bundle dispatcher in the same Release attempt
+
+- The hosted workers at `7a85fa5` and `da3d000` reported `Windows Bundle requires an active main Release`. The Actions job timeline shows that the dispatcher was running at both failure times. The old error omitted the rejected field, so the workflow status returned to either worker is unknown. [First failure](https://github.com/songloft-org/songloft/actions/runs/47611064583/job/145960621085) · [Second failure](https://github.com/songloft-org/songloft/actions/runs/47616145123/job/145976594651)
+- GitHub can show a workflow as `queued` while individual jobs are already running. List the jobs for the parent run ID and attempt, then require an active `Dispatch Flutter Windows Bundle` job. Keep validating the workflow path, repository, branch, event, attempt, and backend SHA, and reject completed parent runs. In the controlled CLI replay, the old code rejected a queued Release with an active dispatcher. The updated worker read the build metadata and rejected a dispatcher that had finished. [Actions jobs API](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt)
+- Verification covered baseline `da3d000` plus the local changes. The checksum manifest for the script and tests has SHA-256 prefix `bd5c22d85e85`. `node --test scripts/tests/*.test.mjs` passed 98 tests on Linux x86_64 with Node 22.17.1. Hosted and self-hosted packaging remain pending on the fix commit. Seen 1× (2026-12-06).
+
+### Let active GitHub Pages deployments finish
+
+- Issue events cancelled the Pages runs triggered by pushes at `da0cedb` and `f82f1ea`. The final run for `da0cedb` uploaded a roughly 19 MB site artifact, and GitHub Pages returned `deployment_failed` after creating the deployment. The service supplied no more specific failure reason. A later deployment at `f82f1ea` succeeded and both language homepages returned HTTP 200. [Failed run](https://github.com/songloft-org/songloft/actions/runs/47618157454) · [Recovery run](https://github.com/songloft-org/songloft/actions/runs/47622546678)
+- Let the active Pages run finish and let GitHub retain the newest pending run. If deployment fails, wait 30 seconds and retry once with the same artifact. A second failure fails the workflow. Verification covered `f82f1ea` plus the local changes. The checksum manifest for the workflow and both guides has SHA-256 prefix `2b8cb4ebbbf8`. `actionlint`, local workflow structure checks, and `npm run docs:build` passed on Linux x86_64 with Node 22.17.1. The local build omitted GitHub Issue data. The updated configuration awaits remote CI verification. Seen 1× (2026-12-06). [GitHub Actions concurrency](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency)
+
+### Use static media tools in native fnOS packages
+
+- On the `c1dabf7` working tree, the desktop ARM64 Release versions of FFmpeg and FFprobe required `GLIBC_2.38`, and the x86_64 binaries required additional host libraries. Use pinned OCI layer digests for the static tools on each architecture and inspect the ELF architecture, interpreter, and dependencies with `readelf`.
+- Both FPK architectures packaged locally with `fnpack`. The unpacked x86_64 package passed lifecycle, initial scan, song retention after access revocation, WAV-to-MP3 transcoding, and probing checks on Linux. ARM64 execution and fnOS device validation are pending. Seen 1× (2026-12-05). [Packaging script](integrations/fnos/build.py)
+
+### Check the fnOS desktop entry and service settings in the built FPK
+
+- The FPK built from `225c684` contained two desktop entries and no wizard forms. Use one entry for initial setup and daily use, with the same form fields in install, upgrade, and app settings. The manifest, desktop URL, and listener all read `wizard_port`. [fnOS manifest documentation](https://developer.fnnas.com/docs/core-concepts/manifest/)
+- The new smoke check rejects the old package's second entry. Both updated FPKs contain three wizard forms and one desktop entry. Linux x86_64 checks covered changing credentials and the port, releasing the old port, and keeping the running process when the requested port was occupied. A playlist created with the old package remained accessible after switching to the new lifecycle scripts and binary with the original database. Wizard rendering, saving, and desktop refresh on a fnOS device remain pending. Seen 1× (2026-12-05). [Smoke check](integrations/fnos/smoke.py)
+
+### Verify Xcode and deployment targets on self-hosted Apple Bundle runners
+
+- The Flutter Apple Bundle at `45ebac1` used Flutter 3.44.6 and Xcode 27.1 on a self-hosted Mac. Running `lipo -verify_arch` on both architectures together failed, while checking each separately passed. The `lipo` from Xcode 26.6 Command Line Tools cleared that check, after which Xcode 27.1 rejected the macOS 10.15 deployment target because it requires 12.0 or later. [Self-hosted build](https://github.com/songloft-org/songloft/actions/runs/47382576311/job/145224824336) · [Upstream Flutter fix](https://github.com/flutter/flutter/pull/188625)
+- Use a build environment with Xcode 26.6 to keep the current deployment target. Both Apple Bundles passed on GitHub-hosted `macos-latest` when retried at the same SHA. Seen 1× (2026-12-05). [Hosted retry](https://github.com/songloft-org/songloft/actions/runs/47382576311/job/145242553605)
+- In a local workflow test based on `a02764e`, Flutter 3.44.8 fixed the `lipo` check. A step-scoped `XCODE_XCCONFIG_FILE` covered deployment targets in the Xcode project and CocoaPods. Replaying the packaging steps on Xcode 27.1 produced a macOS ZIP whose app declared 12.0 for both architectures and passed signature checks. The iOS IPA declared 15.0 for the app and 16.2 for Live Activity and passed the embedded backend and transcoding symbol checks. The v2.13.15 IPA declared 13.0 for the app. The workflow applies the iOS override on Xcode 27 and later. [Flutter 3.44.8 changelog](https://github.com/flutter/flutter/blob/3.44.8/CHANGELOG.md#3448)
+
+### Retry the first creation request when saving a queue
+
+- Flutter `328ce50` and Lynx `07178b26` left an empty playlist when the creation committed but its response was lost. Retrying the same name returned 409. Save the queue and `request_id` before sending the first request. Bind the creation parameters and playlist ID in one backend transaction so a retry returns the original playlist and cannot attach to a different playlist by name.
+- A local proxy dropped the real backend's 201 response. The retry reused the request ID and added tracks to the original playlist. Eight concurrent creation requests returned the same ID. Seen 1× (2026-12-04).
+
+### Distinguish failed radio probes from recognized direct audio
+
+- At `04ef32b`, serving MP3 at a previously detected FLV URL retained the old container and made playback return 502. Keep the old result for an unknown response. Clear the saved container when a probe recognizes direct audio.
+- With a local backend and real FLV and MP3 fixtures, an HTML error page preserved the detection. After the source switched to MP3 and the station switched back to Auto, the ordinary playback URL returned HTTP 200 with the complete MP3. Seen 1× (2026-12-04).
+
+### Check which WASM module Lynx actually selects
+
+- In [songloft-org/songloft#616](https://github.com/songloft-org/songloft/issues/616), v2.13.14 preloaded several WASM modules. When diagnosing startup, check the decoder that the runtime selects, the first rendered content, and the startup stage. With the SIMD probe forced to return false in Docker Chrome 121, the release image loaded `legacy-wasm-js.js` and `8585c2144c.module.wasm`. The main page showed the sign-in fields, and the speaker plugin HTML fallback rendered content. The FN App on a physical iOS 16.3 device still needs a retest. Seen 1× (2026-12-04).
+
+### Report a failed backend update check when the version is missing
+
+- Scope is [songloft-org/songloft#613](https://github.com/songloft-org/songloft/issues/613), baseline `b8cb2e43`. An upstream HTTP 200 can carry no version, which may be compared as up to date. Check the response size, JSON type, and version field before comparing versions. Return an explicit error so the client can retry.
+- The embedded Web manifest endpoint reads the stable or dev attachment from the fixed Lynx repository. Go regression tests use an HTTP fixture to verify both fixed paths, missing attachments, non-success statuses, invalid JSON, and the size limit. Seen 1× (2026-12-04).
+
+### Rotate refresh tokens in one database transaction
+
+- Scope is [songloft-org/songloft#610](https://github.com/songloft-org/songloft/pull/610), baseline `128ff41`. Conditionally consume the old token and insert the new pair in the same transaction, preserving the session ID from the verified JWT. A real SQLite trigger fails the second insert to check that the first insert rolls back and the old token remains usable. A file-backed test checks that only one concurrent refresh succeeds. Return 5xx for temporary storage errors so clients can keep their credentials. Seen 1× (2026-12-04).
+- The same review covered logout with an earlier access token after rotation committed. Logout takes the write transaction before revoking credentials for the session, then invalidates cache entries after commit. With shared legacy IDs it only revokes a uniquely matched refresh token. A regression confirms that another login can still refresh.
+
+### Verify playlist backups through both export and restore
+
+- Apply the same JSON byte limit to imports and exports. Check the completed export in a temporary file before sending a download. Two isolated instances configured for 128 MiB imported, exported, and restored a 68.01 MiB file with matching content digests. Importing the same file with a 64 MiB limit returned 413. Seen 1× (2026-12-04).
+- The same review used a SQLite trigger to fail song creation in the second playlist and verified rollback of the earlier playlist and tag. Multipart parsing stops at the closing boundary and retains its request limit.
+
+### Match moved tracks by full relative path and file details
+
+- In [songloft-org/songloft#624](https://github.com/songloft-org/songloft/pull/624), `751d466` could match by filename and approximate duration after an exact path miss. An HTTP export and import regression with two SQLite libraries showed that it added an unrelated track from a different directory to the playlist and copied the source tag onto it.
+- Require the full path relative to the destination library, a unique candidate, matching file size, and valid durations for fallback matching. Count unmatched local entries as skipped. On Linux amd64, `TestBackupHTTPMovedLocalSongs` verifies the order and tags of two restored tracks, the unrelated track, and counts on repeat import. Seen 1× (2026-12-07).
+- Rechecking the same change with two running servers used different WAV files of equal size and duration. Commit `1c170cf` treated destination `Greatest Hits/01.wav` as source `Artist A/Greatest Hits/01.wav` and copied its tag. Record the full path relative to the known library root on export. For older backups, use the original path or derive the relative path from the explicitly supplied old root. Replaying the case restored only the correct track and left the unrelated track without the source tag.
+
+### Batch ID lookups before bulk writes
+
+- The playlist add endpoint at baseline `6297cdb` batched inserts but passed every ID to SQLite in one validation query. `TestAddLargeQueueToPlaylist` sends 32,767 IDs through the HTTP handler and real in-memory SQLite, covering the parameter limit and duplicates across batches.
+- Use the existing batch size for both lookups and inserts. Deduplicate lookup results by ID and preserve request order when appending. The regression checks the final playlist members and their order. Seen 1× (2026-12-04).
+
+### Preserve the request deadline in a custom HTTP dialer
+
+- Scope is [songloft-org/songloft#609](https://github.com/songloft-org/songloft/issues/609) at baseline `8e76236`. Go 1.26.0's `http.Transport` detaches pooled connection dialing from request cancellation, which removes the deadline from the dial context. With deadline forwarding removed, the local HTTP regression test reproduced a zero deadline at the dialer.
+- Store the deadline as a context value on the restricted request and restore it in the custom `DialContext`. DNS and successive address attempts then share the remaining time. `TestPluginNetworkRestrictionKeepsDialDeadline` exercises the HTTP transport and checks the deadline received by the dialer. Seen 1× (2026-12-04).
+
+### Check existing plugin behavior when hardening the runtime
+
+- Scope is [songloft-org/songloft#611](https://github.com/songloft-org/songloft/pull/611) at baseline `dbe9b219`. The existing Go suite passed at candidate commit `be668458`. Additional checks found a plugin route returning 302 without `Location`, a dual-stack hostname failing to reach its IPv4 listener, and a busy VM keeping its environment ID after a destroy timeout.
+- Exercise a regular redirect through the plugin HTTP router, retain TCP fallback across validated addresses, and signal the target VM during destruction while releasing the registry lock before waiting. The repository's plugins supply no resume position to `serveFile`, so the existing end-of-track guard stays in place.
+- The same review added cases for explicit default WebSocket ports and cache eviction with a relative directory and an absolute `cache_path`. Normalize default ports before comparing origins and use absolute cache index keys. Seen 1× (2026-12-04).
+
+### Verify submodule commits can be checked out from their remotes before pushing the parent
+
+- Parent commit `6655258` referenced Lynx commit `b4b2bac3`, which existed only locally. Both [Release](https://github.com/songloft-org/songloft/actions/runs/46838205746/attempts/1) and [Pages](https://github.com/songloft-org/songloft/actions/runs/46838205659/attempts/1) reported `upload-pack: not our ref` when checking out the submodule.
+- Push the submodule commit to its remote before pushing the parent. Set `git config --local push.recurseSubmodules check` in the parent so a plain `git push` checks the submodule references being pushed. Temporary Git repositories confirmed that the check blocks an unpublished reference and allows the push once the child commit is published. To verify the remote used by CI, fetch the exact SHA from an empty Git repository.
+- After pushing `b4b2bac3`, [both Lynx checkout jobs in Release](https://github.com/songloft-org/songloft/actions/runs/46838205746/attempts/2) passed and [Pages](https://github.com/songloft-org/songloft/actions/runs/46838205659/attempts/2) deployed successfully. Seen 1× (2026-12-02).
+
+### Reuse the Gradle dependency cache for Android Bundle builds
+
+- Maven Central returned HTTP 429 for multiple Gradle classpath dependencies in the [parent Android Bundle job](https://github.com/songloft-org/songloft/actions/runs/46838205746/job/143345378899) at `6655258`. The [standalone client job](https://github.com/songloft-org/songloft-player-lynx/actions/runs/46847852029/job/143346297743) at the same Lynx commit, `b4b2bac3`, restored the default-branch Gradle dependency cache and completed the APK build and native unit tests.
+- Use `gradle/actions/setup-gradle` in the parent Android matrix to reduce repeated dependency downloads. The [first build](https://github.com/songloft-org/songloft/actions/runs/46849806339/job/143366679739) at `138c886` started with an empty cache, uploaded the APK, and saved the Gradle dependencies. The [full Release](https://github.com/songloft-org/songloft/actions/runs/46849806339/attempts/2) passed after rerunning the iOS job cancelled by runner capacity, and the published `version.json` identified `138c886`.
+- The [Flutter Android Bundle job](https://github.com/songloft-org/songloft/actions/runs/47016702684/job/143951952899) at `b2ed5d7` loaded Java 17 successfully, but both attempts to resolve the Gradle classpath failed with HTTP 429 from Maven Central. The Flutter job also uses `gradle/actions/setup-gradle`, restoring dependencies after clearing the Go build cache and before building the APK. Saving and restoring the cache for the Flutter job still needs verification in CI. Seen 2× (2026-12-02, 2026-12-03).
+
+### Verify the saved proxy default and an explicit direct connection
+
+- Scope is the plugin store refresh API at parent baseline `9471356`. With a saved GitHub proxy, the previous API still connected directly when the request omitted `github_proxy`. The single-source and all-sources regression cases both failed. [songloft-org/songloft-plugin-registry#21](https://github.com/songloft-org/songloft-plugin-registry/pull/21#issuecomment-7336993532)
+- Read the saved value when the request omits the field, connect directly to GitHub for an explicit empty string and use the request override for a non-empty string. Use temporary SQLite and a local HTTP fixture to assert the actual destination, including direct requests with a private source token and anonymous requests to the mirror. Seen 1× (2026-12-02).
+
+### Verify both the rendered layout and the decoded documentation image
+
+- Scope: Lynx Web documentation screenshots, parent baseline `32105a6`, Lynx `b4c42b02`.
+- Evidence: Browserless page initialization temporarily changed the phone viewport to 800px. The first home image measured 780 × 1688 and showed the desktop sidebar. FFmpeg’s WebP muxer also wrote a zero RIFF size for some frames on non-seekable stdout. FFprobe read their dimensions, but Pillow failed to decode them.
+- Done right: connect directly to headless Chrome over CDP and wait for the Lynx `data-breakpoint` to match the viewport. Send the encoded frame directly with FFmpeg’s `image2pipe` and decode each output to check its dimensions and content.
+- Seen 1× (2026-12-01).
+
+### Check downloads when Flutter Windows dependency verification fails
+
+- Scope is the parent repository's Flutter Windows Bundle at backend commit `a313ac9`, Flutter submodule `169eb67`, and Flutter SDK 3.44.6.
+- Go compilation and all three WebView tests passed in the [failed job](https://github.com/songloft-org/songloft/actions/runs/46591178105/job/142450637710). During CMake configuration, `media_kit_libs_windows_video` 1.0.11 downloaded `ANGLE.7z` and reported an MD5 mismatch. Upstream CMake does not read the download status. Running the same verification function locally on an incomplete download reproduced the error. With the complete v1.0.1 asset from the GitHub Releases API, the same function replaced the damaged copy and verified the download.
+- Check the pinned URL, download status, and file digest, then compare builds using the same workflow, Flutter submodule, and SDK. The [earlier job](https://github.com/songloft-org/songloft/actions/runs/46567047355/job/142370050981) and the [job at `32105a6`](https://github.com/songloft-org/songloft/actions/runs/46591882757/job/142457462692) both uploaded Windows ZIPs. Keep the digest check enabled. The download status of the failed job is unknown.
+- Seen 1× (2026-12-01).
+
+### Check the running executable when diagnosing Docker version mismatches
+
+- Scope: [songloft-org/songloft#603](https://github.com/songloft-org/songloft/issues/603), release image `v2.13.13` (`57a9f6b`), fix worktree based on `1b802a5`.
+- Evidence: Docker runs `/app/data/songloft`. The old entrypoint parsed the major version of `v2.13.13` as 0 and retained the unprefixed `2.8.2`. Linux amd64 Docker reproduced the issue using the release image and an old backend rebuilt with the reported version metadata. The fixed entrypoint made the HTTP version, Git commit and build time match the running executable's CLI output.
+- Rule: Check the image executable, the data-volume executable and the HTTP response during diagnosis. Strip the optional `v` before comparing stable version components. Cover replacing an older binary and retaining equal or newer versions in regression tests.
+- Seen 1× (2026-11-30).
+
+### Document the path base for organization requests and preview responses
+
+- Scope: The file organization API and its plugin callers. After restoring `v2.13.13`, the reporter confirmed that preview and execution succeeded with a relative path and reported converting preview paths before execution in the plugin. [songloft-org/songloft#602](https://github.com/songloft-org/songloft/issues/602#issuecomment-7300540337)
+- Rule: The preview response's `new_path` already includes the library root. For execution, reuse the `target_path` from the preview request, such as `Artist/Album/Track.flac`. [Songs API](docs/en/repowiki/API%20接口参考/歌曲%20API.md#5-file-organization)
+- Seen 1× (2026-12-01).
+
 ### Audit every entry point that writes tags to the same file
 
 - Scope: [songloft-org/songloft#596](https://github.com/songloft-org/songloft/issues/596), parent baseline `3b800e4`, tag library baseline `146a98e`.
@@ -77,7 +242,7 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 ### JSPLUG-003: Include the deployment path in plugin host base URLs
 
 - Scope: JS plugin host bridge, [songloft-org/songloft-plugin-miot#149](https://github.com/songloft-org/songloft-plugin-miot/issues/149), backend fix baseline `4e90470`.
-- Evidence: On Linux amd64, Songloft v2.13.12 (`8c014b3`) and MIoT v2026.11.20.1 deployed under `/songloft` returned 404 for the unprefixed `/api/v1/songs/stats` when opening and refreshing the speaker page in a browser.
+- Evidence: On Linux amd64, Songloft v2.13.12 (`8c014b3`) and 智能音箱插件 v2026.11.20.1 deployed under `/songloft` returned 404 for the unprefixed `/api/v1/songs/stats` when opening and refreshing the speaker page in a browser.
 - Correct example: Pass the router's `BasePath` to the bridge handler. Build URLs for `getHostUrl()` and `getNetworkAddresses()` with the same function so plugins can append `/api/v1/…` directly. Cover root, single-level and nested deployment paths as well as dynamically assigned ports.
 - Verification: Both subpath regressions failed before the fix. Afterward, `make check`, targeted race checks and real plugin HTTP requests for all three deployment paths passed. Docker Chrome displayed the playlist control on load and reload, and the plugin response included the all-songs playlist. Playback on a physical speaker remains unverified.
 - Seen 1× (2026-11-20). Status: local uncommitted backend fix.
@@ -101,7 +266,7 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 ### RADIO-001: A radio entry point's URL suffix can differ from its media format
 
 - Scope: [songloft-org/songloft#578](https://github.com/songloft-org/songloft/issues/578), radio playback URLs and server-side audio extraction, baseline `81204e279428db3565f4c33df176a76f7fbf4514`.
-- Evidence: The numeric Migu URL redirects twice to an HLS master playlist whose segments carry HEVC and AAC. The baseline add-radio response emitted `/play`, which selects progressive playback in the client. With HLS mode, it emits `/play.m3u8` and the proxied segments decode to HEVC frames. Switching the same station to audio-only yields a single MP3 track. See `/tmp/songloft-578.jCp7cj/{baseline,live}.log`.
+- Evidence: The numeric live-stream URL redirects twice to an HLS master playlist whose segments carry HEVC and AAC. The baseline add-radio response emitted `/play`, which selects progressive playback in the client. With HLS mode, it emits `/play.m3u8` and the proxied segments decode to HEVC frames. Switching the same station to audio-only yields a single MP3 track. See `/tmp/songloft-578.jCp7cj/{baseline,live}.log`.
 - Rule and example: Persist the playback mode the user selects and keep the original entry URL so its redirects continue to work. Emit a client playback path that reflects the final response format. Use the [live stream gateway](docs/en/pitfalls.md#hls-proxy) for audio extraction and destination validation.
 - Seen 1× (2026-11-18).
 
@@ -112,6 +277,8 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 - Rule and example: Persist the source container and publish a playback URL that identifies it. Create HLS sessions only for active clients that need compatible output and release them on cancellation. Retry ordinary interruptions on the original path. Use one browser media element for direct playback and fullscreen, and verify playback time, decoded frames, and the number of upstream requests.
 - Playback path follow-up on baseline `00162dd`: GET and HEAD for `/play.m3u8` returned 200 for an HTTP-FLV station, and a mismatched suffix canceled active playback. Both suffixes now validate the station mode before contacting the source or activating playback. The regression checks the 404, upstream request count, and existing playback context. [#579 follow-up](https://github.com/songloft-org/songloft/issues/579#issuecomment-7082650501)
 - Probe auto mode before publishing a playback path. Extensionless FLV and HLS behind a `.php` redirect fixtures verify correct suffixes after creation, a source change, and an explicit switch to auto. Store the user-selected mode and probe result separately, and reject stale writes for a replaced source.
+- Bulk Auto follow-up (2026-12-04, `9438eb04`): each of ten sources with a roughly 1.65-second delay was recognized individually. The old three-second batch budget recognized four. Start each deadline when a concurrency slot becomes available, and size the client timeout for the batch. The SQLite trigger must also preserve previous results for the same URL. The candidate backend recognized all ten controlled sources and four public sources from the issue over HTTP.
+- Follow-up review: When three eight-station batches competed for probe slots, all three timed out after recognizing four stations each, even though all modes had already been saved. Probe first, check the station snapshot, and commit modes and detections together. Admit one batch that requires probing at a time. The retest completed one batch and returned 503 promptly for the other two with their original data intact. Focused tests also cover cancellation and manual edits during probing.
 - Seen 1× (2026-11-19).
 
 ### RADIO-003: Reopen the station entry when a live FLV feed ends
@@ -129,7 +296,7 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 - Scope: Lynx plugin fallback pages in Electron and system WebViews, [songloft-org/songloft-plugin-miot#143](https://github.com/songloft-org/songloft-plugin-miot/issues/143), server baseline `b6719811adbf56737ec08f45ec2bcfb636aa209a`.
 - Evidence: the [desktop fix](https://github.com/songloft-org/songloft-desktop/commit/502688952fe0198d9e78dc7acc2c6716f9dde9d2) records that the old unversioned shim was cached for a year and did not set the Lynx bundle URL. The regression test fails with the old Go routes overlaid because the page still uses fixed URLs.
 - Rule and correct example: rewrite the generated shim reference when serving fallback HTML. Version the shim and bridge module by embedded content. Plugins generate their bundle URLs and the host reads the declaration. A browser with an immutable cached response can keep using it without requesting the URL, so changing its response headers alone is insufficient.
-- Verification: Docker Chrome reused an immutable legacy shim fixture, then opened the released MIoT package under a deployment subpath. All three new assets and the plugin API returned 200. Evidence is in `/tmp/songloft-lynx-cache-1yoKQ2/`. The Electron app and native Lynx frames were not exercised.
+- Verification: Docker Chrome reused an immutable legacy shim fixture, then opened the released smart speaker plugin package under a deployment subpath. All three new assets and the plugin API returned 200. Evidence is in `/tmp/songloft-lynx-cache-1yoKQ2/`. The Electron app and native Lynx frames were not exercised.
 - Seen 1× (2026-11-18).
 
 ### SCAN-EXCLUDE-001: Explain scan exclusions separately from playlist exclusions
@@ -172,7 +339,7 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 ### LYNX-FALLBACK-001: Connect WebView fallback routes to the distributed runtime
 
 - Scope: the shared HTML fallback used when Flutter opens Lynx plugins. Parent baseline `39cc87db2a1b92f0be2d96741dc3a1178a1ea7c3`; Flutter baseline `7fc5a04e4c65dfe54b0df299671bbecd2b4f8478`.
-- Evidence: the existing Docker instance returned 404 for `/api/v1/jsplugin-assets/web-core/static/js/client.js`, while embedded `/web-core/static/js/client.js` returned 200. The old route only searched standalone disk directories. An isolated fallback page on Android 14/API 34 x86_64 with system WebView 113.0.5672.136 reproduced the blank screen and undefined `lynx-view`. Reusing embedded assets made the official miot 2026.11.16.2 package display device, playlist, and settings controls and issue business API requests.
+- Evidence: the existing Docker instance returned 404 for `/api/v1/jsplugin-assets/web-core/static/js/client.js`, while embedded `/web-core/static/js/client.js` returned 200. The old route only searched standalone disk directories. An isolated fallback page on Android 14/API 34 x86_64 with system WebView 113.0.5672.136 reproduced the blank screen and undefined `lynx-view`. Reusing embedded assets made the released smart speaker plugin 2026.11.16.2 package display device, playlist, and settings controls and issue business API requests.
 - Rule and Done right: inject the embedded web-core FS into the plugin manager during application assembly, then serve JS/CSS/WASM through plugin asset routes. Preserve complete disk overrides without mixing runtime versions. Fixed filenames use `no-cache`, rather than a year of immutable caching across upgrades. A development environment with a manually copied web-core does not prove the released image works.
 - Validation: `make check`, Swagger generation, and resource/path/MIME regressions passed. An isolated disk-only implementation made all four resource cases fail with 404 and restored the blank Android page. Evidence: `/tmp/songloft-flutter-lynx-20261117/`, including `check.log`, `assets-before.log`, `webview-{before,inspect-final}.log`, `before-webview.png`, and `android-webview.png`. Final worktree identity: `worktree-final.json`.
 - Boundaries: system WebView screenshots use a minimal Android host; an actual ADB tap opened settings (`android-settings.png`). The full Flutter debug build was deliberately stopped during Gradle dependency resolution without producing an APK (`flutter-debug-build.log`). Full Flutter package interaction, physical phones, speaker audio, and iOS/macOS/Windows are Not run. Lite and older builds embedding Flutter still require a standalone web-core directory. The user's Docker was not replaced. Commit, push, and CI for the same SHA are checked separately; stable releases and deployment require separate acceptance.
@@ -207,7 +374,7 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 - Scope: external downloads, streamed proxy finalization, remote cache hits and plugin fallback; songloft-org/songloft#570, baseline `6b3f38c923cf15358a1e7156c6290cac9d43b8c2`.
 - Evidence: HTTP 200 plus valid audio does not prove a full song was returned. Real 10-second MP3 files persist through both HTTP 200 and 206 under the old-behavior overlay, while playback also bypasses validation through `song.CachePath`. Restoring the old bypasses fails 13 subcases; healthy-audio controls pass.
 - Rule and Done right: call the existing `source.Validate` at the shared move boundary and validate hits; evict invalid originals and derivatives and clear the database path. Bind memoized technical metadata to file identity, size and mtime; evaluate current thresholds and expected duration on every hit. Cancellation must not invalidate files. Report plugin validation failures to health metrics and start the existing deduplicated fallback. Real SQLite, HTTP, alternate-source persistence and three race-test repetitions pass; see the [verification record](docs/en/issue-570-verification.md).
-- Boundary: background whole-file validation cannot retract an already-streamed initial prompt. Plain URLs have no cross-plugin alternatives; player retries after all sources fail remain separate. macOS/OrbStack arm64, live NetEase sources and Xiaomi speaker: Not run.
+- Boundary: background whole-file validation cannot retract an already-streamed initial prompt. Plain URLs have no cross-plugin alternatives; player retries after all sources fail remain separate. macOS/OrbStack arm64, live third-party sources and smart speaker: Not run.
 - Seen 1× (2026-11-15). Status: local implementation and validation complete; commit, CI and version availability follow the delivery reply on #570.
 
 ### CACHE-002 Share full downloads per song and look up transcode variants by bitrate
@@ -281,13 +448,19 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 - Done right: an isolated Go overlay of the old parser makes new parsing and real SQLite persistence regressions fail; the fix passes. A temporary backend's HTTP scan and reimport verify all 16 tracks. Final identities, commands, logs and boundaries: [verification record](docs/en/issue-554.md).
 - Seen 1× (2026-11-03). Status: local fix and verification; no commit, push or release.
 
+### CUE-002: The new file needs INDEX 01 to continue a track
+
+- Scope: multi-file CUE scanning, songloft-org/songloft#625. Merge commit `a7d39ef` moves a track without `INDEX 01` to the next file. An HTTP scan of two generated FLACs assigned both tracks to the second file and gave the first track a zero duration.
+- Rule and verification: continue the track only when the new `FILE` block supplies a readable `INDEX 01` timestamp before the next `TRACK`, `FILE`, or end of sheet. Tests for all three boundaries and a malformed timestamp fail on the merge commit and pass after the fix. HTTP scans and SQLite checks cover older CUEs with a missing index or a malformed timestamp, an EAC CUE with pregaps appended to previous files, and a standard single-file CUE. Seen 1× (2026-12-07).
+
 ### DOC-001: A repository-relative file is not necessarily a documentation-site route
 
 - Scope: parent VitePress pages linking to client verification records, songloft-org/songloft#550; commit `24b05df18c03630968fd0aead904d1f68a349809`.
 - Evidence: [Pages CI](https://github.com/songloft-org/songloft/actions/runs/41391858600) reports four dead links. The `../clients/...` files exist in the checkout but lie outside the VitePress documentation root and are not included in its synchronization list.
 - Rule and fix: link to a pinned GitHub commit for client documents that are not synchronized. File-existence checks do not replace a full documentation build; retain dead-link validation.
 - Done right: replace all four bilingual links with pushed client commit URLs and run `npm run docs:build`; log: `/tmp/songloft-550-delivery-docs.log`. Final local/CI outcomes are recorded in this delivery.
-- Seen 1× (2026-11-02). Status: documentation link repair, with ordering code unchanged.
+- The fnOS packaging guides in the root READMEs have the same constraint. At `9058e8b`, both READMEs linked to `integrations/fnos/` with relative paths, which became dead links on the generated quick-start pages. Use the appropriate GitHub source link for each unsynchronized guide and verify both generated pages. [Pages CI](https://github.com/songloft-org/songloft/actions/runs/47484138377)
+- Seen 2× (2026-11-02, 2026-12-05).
 
 ### PLAYLIST-002: Built-in identity protection must not prohibit member ordering
 
@@ -481,6 +654,20 @@ Both clients pass Chinese/English 390px browser checks for name order in both di
 - Done right: Go source is gofmt-formatted, and the EOF → ready callback → `Shutdown` order can be reviewed in source. Not run: Go tests, build, or a host-crash/startup race process check.
 - Seen 1× (2026-11-18). Status: lesson; cross-platform process verification remains for final acceptance.
 
+### Clear SSE write deadlines after each frame
+
+- Scope: Go SSE responses for songloft-org/songloft#600, main repository baseline `a0849e5`.
+- Evidence: On 2026-11-30, a live HTTP test left a 10-second write deadline active until the 15-second token check. After revocation, HTTP/1.1 could not write its terminal chunk, and the client received `IncompleteRead`.
+- Fix and Done right: Clear the deadline after each write and flush. Rebuild the lite backend, subscribe using a personal access token, then revoke it. The stream reached a clean EOF at the next token check.
+- Seen 1× (2026-11-30). Status: Fixed and retested in the working tree.
+
+### AUTH-002: Use the original request's credentials for cross-server cleanup
+
+- Scope: Lynx media player sessions and shared request authentication, songloft-org/songloft#600.
+- Review finding: a server change updates local credentials before its API URL. An old registration can complete in that interval and use the global cache to send the new server's token to the old server.
+- Fix and verification: suspend session-bound requests before switching. Use the authorization header from the original registration for cleanup. Regression tests switch servers while the registration and refresh responses are pending, then check the cleanup destination and the new server's credentials.
+- Seen 1× (2026-11-30). Status: fixed in the working tree.
+
 ## Entry Format
 
 ```text
@@ -497,6 +684,15 @@ Status: lesson / promotion candidate / promoted (authoritative destination)
 ### LYNX-001: Verify the complete native-plugin Web fallback chain
 
 - Scope: Lynx SDK, generated fallback entry and server assets; parent baseline `4df1e97b3a7874d08d1d74ce799baa9295b512b4`.
-- Evidence (2026-11-15): bili native/Web builds passed while the real Chromium 121 fallback remained blank due to the injected plugin base, relative Worker URLs, a missing bridge module and srcdoc initialization under COEP. An isolated comparison without fallback COEP loaded the bundle and real plugin APIs. See the plugin's `VERIFICATION.md` and `/tmp/songloft-bili-verification/`.
+- Evidence (2026-11-15): media plugin native/Web builds passed while the real Chromium 121 fallback remained blank due to the injected plugin base, relative Worker URLs, a missing bridge module and srcdoc initialization under COEP. An isolated comparison without fallback COEP loaded the bundle and real plugin APIs. See the plugin's `VERIFICATION.md`.
 - Rule / Done right: install the bridge before loading an absolute bundle URL; serve its module through shared assets, retain deployment prefixes and revalidate unversioned bridge files. Verify native frames and HTML fallback separately through rendering, GET/POST and persistence. Ordinary WebView plugins retain COEP; document the Lynx fallback exception and isolated cross-origin embedding limitation.
-- Seen 1× (2026-11-15). Status: working-tree fixes, not committed or published. Flutter devices and authenticated Bilibili import/download remain unverified.
+- Seen 1× (2026-11-15). Status: working-tree fixes, not committed or published. Flutter devices and authenticated third-party import/download remain unverified.
+
+### DOWNLOAD-001: Auto-download must match formats against the latest song record after backfill
+
+- Scope: JS plugin `songs.setAutoDownload`, cache-completion auto-download and `internal/services.GetOrTranscode`, `feat/auto-download-convert-rules` baseline `3829f98`.
+- Evidence (2026-12-02, real ffmpeg + SQLite): the cache-completion callback backfilled `song.Format=mov`, but `TryAutoDownload` still matched the pre-backfill snapshot, so source-id-only songs were saved as `.mov`. When the transcode queue consumed the 60s callback deadline, the original file was copied but the DB update timed out and the song stayed `remote`. `NormalizeFormat` treated `mp4` and `m4a` as the same format, so an mp4 with a video track was saved unchanged.
+- Rule / fix: match `convert_rules` in `Download` after reloading the latest song; give transcoding and persistence independent budgets detached from the callback deadline; probe real video streams with ffprobe and force audio-only m4a; remove the written file when the DB update fails.
+- Done right: `song_downloader_test.go` covers first backfill, transcode timeout, plugins omitting `convert_rules`, and mp4→m4a audio-only output with real ffmpeg/ffprobe and `:memory:` SQLite. The backfill and mp4 cases produced `.mov` / `.mp4` on the old implementation and pass with the fix.
+- Follow-up on #605 and #606 that day showed that an active refresh can skip backfill. Use the acquired cache extension when the source format is still missing. The native probe must report frame count and frame rates to distinguish continuous MJPEG from artwork. Check the saved extension, audio tracks and database video flag for explicit M4A downloads. Claim concurrent downloads’ destination names exclusively before cleaning up a failed write.
+- Seen 1× (2026-12-02).

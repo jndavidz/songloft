@@ -64,13 +64,13 @@
 ## 🖼️ 界面截图
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/songloft-org/songloft/main/docs/public/screenshots/home-desktop.png" alt="首页 · 桌面端" width="600">
+  <img src="docs/public/screenshots/home-desktop.webp" alt="Lynx Web 首页 · 桌面" width="600" height="375">
 </p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/songloft-org/songloft/main/docs/public/screenshots/player-mobile.png" alt="沉浸式播放器 · 移动端" width="240">
+  <img src="docs/public/screenshots/player-mobile.webp" alt="Lynx Web 沉浸式播放器 · 手机" width="240" height="519">
 </p>
 
-> 📸 更多界面（歌曲库、歌单、设置等，含桌面 / 移动端与亮 / 暗双主题）见 **[界面截图一览](docs/screenshots.md)**。
+> 📸 桌面、平板和手机的 Lynx Web 界面及亮暗主题见 **[界面截图一览](docs/screenshots.md)**。
 
 ## ⚖️ 版权与免责声明
 
@@ -87,10 +87,18 @@ Songloft 是一款**面向个人用户的自托管工具**，定位为帮助用�
 - 🏠 **仅供个人非商业使用** — 严禁将本项目用于商业用途、对外公开分发版权内容，或搭建面向不特定多数人的公共服务
 - ⚠️ **责任自担** — 因不当使用本项目（包括但不限于侵犯第三方版权）所引发的任何法律责任、纠纷或损失，均由使用者本人承担，本项目作者及贡献者不承担任何责任
 - 📩 **侵权举报** — 如果你是版权持有人，认为本项目代码、文档或官方分发的插件侵犯了你的合法权益，请通过 [GitHub Issues](https://github.com/songloft-org/songloft/issues) 或邮件 (im.hanxi@gmail.com) 联系我们，我们将在核实后及时处理。对于第三方社区插件的侵权问题，请直接联系该插件的维护者
-- ™️ **商标声明** — 本项目及内置插件中提到的所有品牌、协议、产品名称（包括但不限于「MIoT」「Bluetooth」「Android」「iOS」「macOS」「Windows」「Docker」等）均归各自商标权人所有。相关名称的出现仅出于互操作和指示性合理使用目的，**Songloft 与上述商标持有人无任何关联，也未获得任何形式的授权或背书**。详见 [NOTICE](./NOTICE)
+- ™️ **商标声明** — 本项目及内置插件中提到的所有品牌、协议、产品名称（包括但不限于「Bluetooth」「Android」「iOS」「macOS」「Windows」「Docker」等）均归各自商标权人所有。相关名称的出现仅出于互操作和指示性合理使用目的，**Songloft 与上述商标持有人无任何关联，也未获得任何形式的授权或背书**。详见 [NOTICE](./NOTICE)
 - 🔒 **隐私** — 不采集任何用户数据；官方构建仅上报匿名运行统计（版本号、崩溃栈），自编译版本零遥测。详见 [PRIVACY.md](./PRIVACY.md)
 
 > 💡 我们尊重并支持知识产权保护。如果你喜欢某位艺术家的作品，请通过正版渠道购买或订阅以支持创作者。
+
+## 一句话交给 AI 安装
+
+把下面这句话复制给你常用的 AI 工具。它会先和你确认设备，再根据当前会话能操作的范围帮你安装。需要你自己点击时，它会分步带你操作。 [AI 安装小白教程](./docs/ai-install.md)
+
+```text
+请按 Songloft 官方安装指南 https://songloft.hanxi.cc/ai-install 一步步帮我安装 Songloft，先问我装在哪台设备，经我授权后能代办就代办、需要我操作就告诉我点哪里，装好后再问我要不要装插件或下载客户端。
+```
 
 ## 📋 版本说明
 
@@ -118,6 +126,7 @@ Songloft 提供三种版本，满足不同使用场景：
 | 🐧 Linux | x86_64 | [songloft-linux-amd64](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-amd64) |
 | 🐧 Linux | ARM64 | [songloft-linux-arm64](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-arm64) |
 | 🐧 Linux | ARMv7 | [songloft-linux-armv7](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-armv7) |
+| 🤖 Android（Termux） | ARM64 | `songloft-android-arm64` · [正式版 Assets](https://github.com/songloft-org/songloft/releases/latest) · [songloft-android-arm64 (dev)](https://github.com/songloft-org/songloft/releases/download/dev/songloft-android-arm64) |
 | 🍎 macOS | x86_64 (Intel) | [songloft-darwin-amd64](https://github.com/songloft-org/songloft/releases/latest/download/songloft-darwin-amd64) |
 | 🍎 macOS | ARM64 (Apple Silicon) | [songloft-darwin-arm64](https://github.com/songloft-org/songloft/releases/latest/download/songloft-darwin-arm64) |
 | 🪟 Windows | x86_64 | [songloft-windows-amd64.exe](https://github.com/songloft-org/songloft/releases/latest/download/songloft-windows-amd64.exe) |
@@ -132,6 +141,7 @@ Songloft 提供三种版本，满足不同使用场景：
 | 🐧 Linux | x86_64 | [songloft-linux-amd64-lite](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-amd64-lite) |
 | 🐧 Linux | ARM64 | [songloft-linux-arm64-lite](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-arm64-lite) |
 | 🐧 Linux | ARMv7 | [songloft-linux-armv7-lite](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-armv7-lite) |
+| 🤖 Android（Termux） | ARM64 | `songloft-android-arm64-lite` · [正式版 Assets](https://github.com/songloft-org/songloft/releases/latest) · [songloft-android-arm64-lite (dev)](https://github.com/songloft-org/songloft/releases/download/dev/songloft-android-arm64-lite) |
 | 🍎 macOS | x86_64 (Intel) | [songloft-darwin-amd64-lite](https://github.com/songloft-org/songloft/releases/latest/download/songloft-darwin-amd64-lite) |
 | 🍎 macOS | ARM64 (Apple Silicon) | [songloft-darwin-arm64-lite](https://github.com/songloft-org/songloft/releases/latest/download/songloft-darwin-arm64-lite) |
 | 🪟 Windows | x86_64 | [songloft-windows-amd64-lite.exe](https://github.com/songloft-org/songloft/releases/latest/download/songloft-windows-amd64-lite.exe) |
@@ -278,6 +288,17 @@ ADMIN_USERNAME=admin ADMIN_PASSWORD='your_strong_password' ./songloft
 > xattr -d com.apple.quarantine ./songloft
 > ```
 
+#### 🤖 Android（Termux）
+
+在 Android 7.0 及以上的 ARM64 设备上，在正式 Release 的 Assets 中查找 `songloft-android-arm64`。如果没有该文件，从 [dev Release](https://github.com/songloft-org/songloft/releases/tag/dev) 下载。这个构建使用 Android 系统 DNS。请把可执行文件放在 Termux 主目录下。升级已有安装时，沿用原来的工作目录、数据库和音乐路径。
+
+```bash
+chmod +x songloft-android-arm64
+./songloft-android-arm64
+```
+
+需要媒体探测或转码时，用 `pkg install ffmpeg` 安装 Termux 的媒体工具。
+
 #### 🪟 Windows
 
 ```powershell
@@ -293,6 +314,18 @@ $env:ADMIN_USERNAME = "admin"
 $env:ADMIN_PASSWORD = "your_strong_password"
 .\songloft.exe
 ```
+
+### 飞牛 fnOS 原生安装
+
+首批正式版 FPK 随 v2.13.15 之后的首个正式版本发布。正式版和 dev 都先提供未签名的 FPK，供测试设备手动安装。 [正式版](https://github.com/songloft-org/songloft/releases/latest) · [dev](https://github.com/songloft-org/songloft/releases/tag/dev)
+
+在 Release 的 Assets 中，Intel / AMD 设备选 `songloft-fnos-amd64.fpk`，ARM64 设备选 `songloft-fnos-arm64.fpk`。
+
+1. 在飞牛应用中心手动安装 FPK，选择存储卷，并在向导中设置 Songloft 管理员用户名、密码和服务端口。
+2. 在 Songloft 的应用设置里给已有音乐目录添加访问权限。扫描和播放需要读权限，写标签和下载到曲库需要写权限。
+3. 点击飞牛桌面的 Songloft 图标，登录并选中已授权目录，点击「保存并扫描」。以后可以访问 `http://<NAS 地址>:<服务端口>/fnos/setup` 更换目录。
+
+原生包需要飞牛 fnOS 1.2.1200 或更高版本。默认端口为 `58091`，已被占用时可以选用其他端口。安装后可在飞牛的「应用设置」中选择 Songloft 修改账号、密码和端口。 [飞牛 FPK 构建与签名](https://github.com/songloft-org/songloft/blob/main/integrations/fnos/README.md)
 
 ### 🐳 方式二：Docker 部署
 
@@ -392,6 +425,8 @@ docker-compose down
 音乐文件放进 Home Assistant 的媒体目录（`/media`）或共享目录（`/share`）即可被扫描。数据持久化在加载项的 `/data` 目录，卸载重装不丢。
 
 > 🔐 **安全提示**：默认账号 `admin/admin` 仅适用于本地测试，任何对外访问的部署请先在配置页设置强密码再启动。
+
+已有 Songloft 实例可通过[媒体设备 API](docs/media-players.md)公开智能音箱、投放分组及 Lynx 播放器的发现和控制能力，供社区开发 Home Assistant 集成。加载项用于在 HAOS 中运行 Songloft 服务。
 
 ## 📋 使用流程
 

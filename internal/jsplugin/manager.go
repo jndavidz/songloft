@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -58,8 +59,10 @@ type Manager struct {
 	songTagService    *services.SongTagService    // 标签服务（bridge tags.* 用）
 	metadataRefresher *services.MetadataRefresher // 元数据刷新服务（bridge songs.refreshMetadata 用）
 	configService     *services.ConfigService     // 配置服务（keep-alive 白名单等）
-	cacheService      *services.CacheService      // 缓存服务（serveFile seek 流）
-	port              string                      // 服务器监听端口
+	networkSettingsMu sync.Mutex
+	cacheService      *services.CacheService // 缓存服务（serveFile seek 流）
+	pluginToken       string                 // 插件专用的永久 JWT Token（启动时生成一次）
+	port              string                 // 服务器监听端口
 	portMu            sync.RWMutex
 	healthChecker     *HealthChecker
 	hotReloader       *HotReloader
@@ -79,7 +82,8 @@ type Manager struct {
 	// coverProviders 记录声明了封面提供能力的插件 entryPath 集合。
 	// 语义与 lyricProviders 完全一致：插件被空闲驱逐时不从此集合移除，
 	// 仅在插件 JS 主动 unregisterProvider 或被禁用(DisablePlugin)时才删除。
-	coverProviders sync.Map
+	coverProviders       sync.Map
+	mediaPlayerProviders sync.Map
 
 	// 歌单成员变更订阅（upstream 收藏通知，playlist_events.go 使用）
 	playlistSongsSubscribers sync.Map
@@ -191,6 +195,32 @@ func (m *Manager) SetConfigService(cs *services.ConfigService) {
 	// 立即固化凭据兼容窗口：插件管理器异步 Start，HTTP 路由可能先于它
 	// 触发插件加载与票据签发，不能让窗口默认值随读随算或缺失。
 	m.ensureCredentialPolicyDefaults()
+	m.RefreshNetworkRestriction()
+}
+
+// RefreshNetworkRestriction applies the persisted shared settings to new plugin connections.
+func (m *Manager) RefreshNetworkRestriction() {
+	if m == nil || m.configService == nil {
+		return
+	}
+	m.networkSettingsMu.Lock()
+	defer m.networkSettingsMu.Unlock()
+
+	enabled := m.configService.IsPluginNetworkRestricted()
+	var allowlist []*net.IPNet
+	if enabled {
+		config, err := m.configService.GetConfig(context.Background(), services.ProxyPrivateAllowlistConfigKey)
+		if err == nil {
+			var entries []string
+			if err = json.Unmarshal([]byte(config.Value), &entries); err == nil {
+				allowlist, err = services.ParseAllowlist(entries)
+			}
+		}
+		if err != nil && !errors.Is(err, database.ErrNotFound) {
+			slog.Warn("加载插件私网白名单失败，拒绝私网目标", "error", err)
+		}
+	}
+	m.jsManager.PluginNetwork().SetRestriction(enabled, allowlist)
 }
 
 // SetCacheService 注入缓存服务（serveFile seek 流）。
@@ -359,6 +389,7 @@ func (m *Manager) LoadPlugin(ctx context.Context, plugin *JSPlugin) error {
 	bridgeHandler.onLyricProviderUnregister = m.UnregisterLyricProvider
 	bridgeHandler.onCoverProviderRegister = m.RegisterCoverProvider
 	bridgeHandler.onCoverProviderUnregister = m.UnregisterCoverProvider
+	bridgeHandler.onMediaPlayerProviderRegister = func(entry string) { m.mediaPlayerProviders.Store(entry, true) }
 	service.bridgeHandler = bridgeHandler
 
 	// 2.5 清理同 pluginID 的残留 JS 环境。
@@ -405,6 +436,7 @@ func (m *Manager) LoadPlugin(ctx context.Context, plugin *JSPlugin) error {
 	// 6. 新 VM 必须在 onInit 中恢复成员订阅，重新执行当前权限检查。
 	// 旧身份仅用于触发空闲唤醒，不能让热更新后的插件继承已撤销的权限。
 	m.playlistSongsSubscribers.Delete(plugin.EntryPath)
+	m.mediaPlayerProviders.Delete(plugin.EntryPath)
 	// 调用 service.Init()
 	if err := service.Init(); err != nil {
 		slog.Warn("plugin init failed", "entryPath", plugin.EntryPath, "error", err)
@@ -530,6 +562,7 @@ func (m *Manager) DisablePlugin(ctx context.Context, id int64) error {
 	// 对已被空闲驱逐的插件 UnloadPlugin 提前返回，这里的显式 Delete 是唯一清理机会。
 	m.lyricProviders.Delete(plugin.EntryPath)
 	m.coverProviders.Delete(plugin.EntryPath)
+	m.mediaPlayerProviders.Delete(plugin.EntryPath)
 	m.playEventSubscribers.Delete(plugin.EntryPath)
 	m.playlistSongsSubscribers.Delete(plugin.EntryPath)
 

@@ -520,6 +520,12 @@ songloft.covers = {
     }
 };
 
+songloft.mediaPlayers = {
+    registerProvider: function() {
+        return __callBridge('plugin.registerMediaPlayerProvider', '');
+    }
+};
+
 // === songloft.net — 网络 socket（UDP / TCP）===
 songloft.net = {
     // Pull-based HTTP. The handle is available before headers, so cancellation
@@ -712,9 +718,14 @@ type BridgeHandler struct {
 	port                            string                                // 服务器监听端口（用于构造宿主 URL）
 	basePath                        string                                // 宿主部署路径，由 Manager 在创建时传入
 	portMu                          sync.RWMutex
-	processes                       sync.Map      // map[name]*managedProcess — 后台进程跟踪
-	udpSockets                      sync.Map      // map[socketID]*managedUDPSocket — UDP socket 跟踪
-	tcpSockets                      sync.Map      // map[socketID]*managedTCPSocket — 出站 TCP 连接跟踪
+	processes                       sync.Map   // map[name]*managedProcess — 后台进程跟踪
+	udpSockets                      sync.Map   // map[socketID]*managedUDPSocket — UDP socket 跟踪
+	tcpSockets                      sync.Map   // map[socketID]*managedTCPSocket — 出站 TCP 连接跟踪
+	udpQuotaMu                      sync.Mutex // 保护 UDP 配额检查到 socket 注册之间的原子性
+	udpClosed                       bool
+	tcpQuotaMu                      sync.Mutex // 同时登记拨号中和已连接的 TCP socket
+	tcpDials                        map[uint64]context.CancelFunc
+	tcpClosed                       bool
 	socketIDSeq                     atomic.Uint64 // UDP/TCP socket ID 共享的递增序号
 	httpMu                          sync.Mutex
 	httpStreams                     map[string]*managedHTTPStream
@@ -728,6 +739,7 @@ type BridgeHandler struct {
 	onLyricProviderRegister         func(entryPath string) // 歌词提供者注册回调
 	onLyricProviderUnregister       func(entryPath string) // 歌词提供者取消注册回调
 	onCoverProviderRegister         func(entryPath string) // 封面提供者注册回调
+	onMediaPlayerProviderRegister   func(entryPath string)
 	onCoverProviderUnregister       func(entryPath string) // 封面提供者取消注册回调
 }
 
@@ -1911,6 +1923,12 @@ func (h *BridgeHandler) handlePlugin(action, data string) (string, error) {
 	case "plugin.unregisterLyricProvider":
 		if h.onLyricProviderUnregister != nil {
 			h.onLyricProviderUnregister(h.service.plugin.EntryPath)
+		}
+		return "", nil
+
+	case "plugin.registerMediaPlayerProvider":
+		if h.onMediaPlayerProviderRegister != nil {
+			h.onMediaPlayerProviderRegister(h.service.plugin.EntryPath)
 		}
 		return "", nil
 

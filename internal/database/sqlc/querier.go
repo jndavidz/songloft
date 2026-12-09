@@ -13,6 +13,7 @@ type Querier interface {
 	AckListeningEventsUpTo(ctx context.Context, seq int64) error
 	AddSongToPlaylist(ctx context.Context, arg AddSongToPlaylistParams) error
 	AddSongToPlaylistIgnore(ctx context.Context, arg AddSongToPlaylistIgnoreParams) (int64, error)
+	ClaimPlaylistCreateRequest(ctx context.Context, arg ClaimPlaylistCreateRequestParams) (int64, error)
 	CleanExpiredTokens(ctx context.Context, expiresAt time.Time) (int64, error)
 	ClearAllCachePaths(ctx context.Context) error
 	ClearAllFingerprints(ctx context.Context) error
@@ -21,6 +22,11 @@ type Querier interface {
 	ClearPlayHistory(ctx context.Context, arg ClearPlayHistoryParams) (int64, error)
 	ClearPlayHistoryByPlaylist(ctx context.Context, contextKey string) (int64, error)
 	ClearPlayHistoryByTag(ctx context.Context, contextKey string) (int64, error)
+	ClearPlaylistProgress(ctx context.Context, playlistID int64) error
+	ClearPlaylistTagReferences(ctx context.Context, label string) error
+	ClearSongMetadataOverrides(ctx context.Context, arg ClearSongMetadataOverridesParams) error
+	CompletePlaylistCreateRequest(ctx context.Context, arg CompletePlaylistCreateRequestParams) error
+	ConsumeRefreshToken(ctx context.Context, arg ConsumeRefreshTokenParams) (int64, error)
 	CountArtistSongs(ctx context.Context, artistID int64) (int64, error)
 	CountGCTombstones(ctx context.Context) (int64, error)
 	CountLocalFingerprints(ctx context.Context) (CountLocalFingerprintsRow, error)
@@ -33,9 +39,11 @@ type Querier interface {
 	CountSongsByCoverPath(ctx context.Context, coverPath string) (int64, error)
 	CountSongsByFilePath(ctx context.Context, filePath string) (int64, error)
 	CountSongsByTag(ctx context.Context, tagID int64) (int64, error)
+	CountVisiblePlaylistsByTag(ctx context.Context, label string) (int64, error)
 	CreateJSPlugin(ctx context.Context, arg CreateJSPluginParams) (int64, error)
 	CreatePersonalToken(ctx context.Context, arg CreatePersonalTokenParams) error
 	CreatePlaylist(ctx context.Context, arg CreatePlaylistParams) (int64, error)
+	CreatePlaylistProgress(ctx context.Context, arg CreatePlaylistProgressParams) (int64, error)
 	CreateSong(ctx context.Context, arg CreateSongParams) (int64, error)
 	CreateSongTag(ctx context.Context, arg CreateSongTagParams) (int64, error)
 	CreateThemePack(ctx context.Context, arg CreateThemePackParams) error
@@ -53,6 +61,7 @@ type Querier interface {
 	DeleteSongArtistsBySong(ctx context.Context, songID int64) error
 	DeleteSongTag(ctx context.Context, id int64) error
 	DeleteThemePack(ctx context.Context, themeID string) (int64, error)
+	DisableMediaPlayerClient(ctx context.Context, arg DisableMediaPlayerClientParams) (int64, error)
 	FindPlaylistByName(ctx context.Context, name string) (int64, error)
 	FindPlaylistByNameExcludeID(ctx context.Context, arg FindPlaylistByNameExcludeIDParams) (int64, error)
 	FindSongByDedupKey(ctx context.Context, arg FindSongByDedupKeyParams) (int64, error)
@@ -69,6 +78,9 @@ type Querier interface {
 	GetMediaTicketByHash(ctx context.Context, tokenHash string) (MediaTicket, error)
 	GetPersonalTokenByHash(ctx context.Context, tokenHash string) (GetPersonalTokenByHashRow, error)
 	GetPlaylistByID(ctx context.Context, arg GetPlaylistByIDParams) (GetPlaylistByIDRow, error)
+	GetPlaylistCoverCandidates(ctx context.Context, playlistID int64) ([]GetPlaylistCoverCandidatesRow, error)
+	GetPlaylistCreateRequest(ctx context.Context, requestID string) (GetPlaylistCreateRequestRow, error)
+	GetPlaylistProgress(ctx context.Context, playlistID int64) (PlaylistProgress, error)
 	GetPlaylistSongs(ctx context.Context, playlistID int64) ([]GetPlaylistSongsRow, error)
 	GetPlaylistSongsPaginated(ctx context.Context, arg GetPlaylistSongsPaginatedParams) ([]GetPlaylistSongsPaginatedRow, error)
 	GetPluginStorage(ctx context.Context, arg GetPluginStorageParams) (string, error)
@@ -77,6 +89,7 @@ type Querier interface {
 	GetSongTagByID(ctx context.Context, id int64) (SongTag, error)
 	GetSongTagByName(ctx context.Context, name string) (SongTag, error)
 	GetSongTimestamps(ctx context.Context, id int64) (GetSongTimestampsRow, error)
+	GetTagsByPlaylistID(ctx context.Context, id int64) ([]SongTag, error)
 	GetTagsBySongID(ctx context.Context, songID int64) ([]SongTag, error)
 	GetThemePackByThemeID(ctx context.Context, themeID string) (ThemePack, error)
 	GetTokenByID(ctx context.Context, tokenID string) (GetTokenByIDRow, error)
@@ -100,11 +113,13 @@ type Querier interface {
 	ListDuplicateFingerprints(ctx context.Context) ([]ListDuplicateFingerprintsRow, error)
 	ListFailedFingerprints(ctx context.Context) ([]ListFailedFingerprintsRow, error)
 	ListGCTombstonedSongIDs(ctx context.Context) ([]int64, error)
+	ListIndexedLocalTracks(ctx context.Context) ([]ListIndexedLocalTracksRow, error)
 	ListJSPlugins(ctx context.Context) ([]JsPlugin, error)
 	ListLocalSongPaths(ctx context.Context) ([]ListLocalSongPathsRow, error)
 	ListLocalSongsWithRelativePaths(ctx context.Context) ([]ListLocalSongsWithRelativePathsRow, error)
 	ListLocalWithoutFingerprint(ctx context.Context) ([]ListLocalWithoutFingerprintRow, error)
 	ListManagedPrepareOpsByEntry(ctx context.Context, arg ListManagedPrepareOpsByEntryParams) ([]ManagedPrepareOp, error)
+	ListMediaPlayerClients(ctx context.Context) ([]ListMediaPlayerClientsRow, error)
 	ListPendingIngestNotifications(ctx context.Context, limit int64) ([]IngestNotification, error)
 	ListPendingListeningEvents(ctx context.Context, arg ListPendingListeningEventsParams) ([]ListeningEvent, error)
 	ListPersonalTokens(ctx context.Context, arg ListPersonalTokensParams) ([]ListPersonalTokensRow, error)
@@ -118,6 +133,7 @@ type Querier interface {
 	ListSongsWithCache(ctx context.Context) ([]Song, error)
 	ListThemePacks(ctx context.Context) ([]ThemePack, error)
 	MarkFingerprintAttempted(ctx context.Context, arg MarkFingerprintAttemptedParams) error
+	MarkSongMetadataOverrides(ctx context.Context, arg MarkSongMetadataOverridesParams) error
 	MaxListeningEventSeq(ctx context.Context) (interface{}, error)
 	MaxPositionInPlaylist(ctx context.Context, playlistID int64) (int64, error)
 	MinAckedListeningEventSeq(ctx context.Context, seq int64) (int64, error)
@@ -147,22 +163,30 @@ type Querier interface {
 	UpdateJSPluginStatus(ctx context.Context, arg UpdateJSPluginStatusParams) error
 	UpdateManagedPrepareOpState(ctx context.Context, arg UpdateManagedPrepareOpStateParams) error
 	UpdatePlaylist(ctx context.Context, arg UpdatePlaylistParams) (int64, error)
+	UpdatePlaylistLabels(ctx context.Context, arg UpdatePlaylistLabelsParams) (int64, error)
 	UpdatePlaylistPosition(ctx context.Context, arg UpdatePlaylistPositionParams) (int64, error)
+	UpdatePlaylistProgress(ctx context.Context, arg UpdatePlaylistProgressParams) (int64, error)
 	UpdatePlaylistSort(ctx context.Context, arg UpdatePlaylistSortParams) (int64, error)
+	UpdateRadioDetectedMode(ctx context.Context, arg UpdateRadioDetectedModeParams) (int64, error)
 	UpdateRemoteSongMutable(ctx context.Context, arg UpdateRemoteSongMutableParams) error
 	UpdateSong(ctx context.Context, arg UpdateSongParams) (int64, error)
 	UpdateSongCoverURL(ctx context.Context, arg UpdateSongCoverURLParams) (int64, error)
 	UpdateSongDuration(ctx context.Context, arg UpdateSongDurationParams) error
+	UpdateSongFileObservation(ctx context.Context, arg UpdateSongFileObservationParams) error
 	UpdateSongFilePath(ctx context.Context, arg UpdateSongFilePathParams) (int64, error)
 	UpdateSongFingerprint(ctx context.Context, arg UpdateSongFingerprintParams) error
 	UpdateSongLyrics(ctx context.Context, arg UpdateSongLyricsParams) (int64, error)
+	// Manual bits follow models.SongMetadataMask values (title, artist, album, picture).
 	UpdateSongMetadata(ctx context.Context, arg UpdateSongMetadataParams) error
 	UpdateSongPositionInPlaylist(ctx context.Context, arg UpdateSongPositionInPlaylistParams) (int64, error)
+	UpdateSongRating(ctx context.Context, arg UpdateSongRatingParams) (int64, error)
 	UpdateSongSource(ctx context.Context, arg UpdateSongSourceParams) error
 	UpdateSongTag(ctx context.Context, arg UpdateSongTagParams) error
+	// Manual bits follow models.SongMetadataMask values (title, artist, album).
 	UpdateSongTagFields(ctx context.Context, arg UpdateSongTagFieldsParams) error
 	UpdateThemePack(ctx context.Context, arg UpdateThemePackParams) error
 	UpsertArtist(ctx context.Context, arg UpsertArtistParams) error
+	UpsertMediaPlayerClient(ctx context.Context, arg UpsertMediaPlayerClientParams) (int64, error)
 }
 
 var _ Querier = (*Queries)(nil)

@@ -43,6 +43,8 @@ Manager
 
 ---
 
+Plugins can expose controllable devices through the common Songloft API. See the [media player provider protocol](media-players.md#plugin-provider-protocol) for registration and control.
+
 ## 2. Quick Start
 
 We recommend using the official toolchain [songloft-plugin-toolchain](https://github.com/songloft-org/plugin-toolchain) to create, build, and upload your first JS plugin in 5 minutes.
@@ -240,6 +242,8 @@ static/              # Static assets directory (optional)
 
 > Common assets (CSS variables/reset/MD3 component styles, fonts, the API utility library) are injected automatically by the main program; plugins do not need to bundle them. See [§8. Static Assets](#8-static-assets) for details.
 
+The uncompressed limits are 128 MiB per file and 512 MiB per package. The `plugin.json` manifest has a 1 MiB limit.
+
 ### plugin.json Field Reference
 
 | Field | Type | Required | Description |
@@ -290,6 +294,8 @@ Native clients have two paths for rendering a plugin UI: the system WebView, and
 - The plugin list API returns the value in the snake_case field `render_engine`
 - The field can change between versions: to stop using Lynx, publish a new version that sets it back to `webview` (or drops it)
 
+An HTML plugin ships its own `static/index.html` and can use `@songloft/client-sdk` to communicate with the host. Flutter Web can open these installed plugins in a same-origin iframe and add them to its navigation bar. The plugin's manifest and entry page determine how it renders. An existing Lynx plugin needs to ship the HTML and JavaScript for any plain web interface it provides.
+
 #### When to declare `lynx`
 
 **Only declare it for plugins built with ReactLynx that have been tested end-to-end.** Lynx is a completely different rendering path from WebView — the plugin UI is authored in ReactLynx, compiled to a `.lynx.bundle`, and loaded natively by the host via the Lynx `<frame>` element.
@@ -313,7 +319,7 @@ static/
 
 **Host communication**: Lynx plugins do NOT use `window.SongloftPlugin` / `@songloft/client-sdk` (those are WebView-only). Instead, use `@songloft/lynx-plugin-sdk`'s `invokeHost` / `onPlayerState` / `onThemeChange` APIs, which communicate via the `NativeModules.SongloftPluginBridge` native bridge.
 
-**Fallback mechanism**: Clients that don't support Lynx (e.g. Flutter-based builds) open `index.html`, which bootstraps web-core to load `.web.bundle` in a WebView — functionally equivalent, just without native performance benefits.
+Flutter and similar clients open `index.html` as a fallback. Lynx Web Core loads and renders the `.web.bundle` inside the system WebView or Flutter Web iframe. Web Core detects WebAssembly capabilities to select a decoder, and Songloft releases include the non-SIMD path. Startup also depends on the host WebView's JavaScript, Worker, and iframe support. Songloft currently ships no separate legacy Lynx build and has no automatic switch to plain HTML when Lynx startup fails.
 
 The server versions the bridge script and module URLs by embedded content. Plugins can declare their own Web bundle URL on the fallback page’s bridge script tag with `data-songloft-lynx-bundle`, for example `static/main.web.bundle?v=<content-hash>`. Relative URLs resolve against the plugin page’s `<base>`. When omitted, the shim uses the original fixed URL.
 
@@ -322,7 +328,7 @@ The server versions the bridge script and module URLs by embedded content. Plugi
 **Static asset caching**
 
 - The server versions the host files it ships by actual content. Give plugin-owned JavaScript, CSS, images, and fonts content-hashed filenames or URLs during the build and update their references at the same time. Identical contents can reuse cached responses, and changed contents get a new URL.
-- The builder injects content hashes into the filenames of JS, CSS, images, and fonts under `static/` and rewrites their references (disable with `staticHash: false` in the manifest). The Lynx `main.web.bundle` / `main.lynx.bundle` keep fixed filenames for compatibility with older hosts and clients that load the fixed entry directly; their cache version comes from the fallback page declaration (see above). MIoT and Bili originally generated a versioned `static/index.html` with custom scripts; this behavior is built into the toolchain since 2.22.0, so the custom scripts can be dropped after upgrading the dependency.
+- The builder injects content hashes into the filenames of JS, CSS, images, and fonts under `static/` and rewrites their references (disable with `staticHash: false` in the manifest). The Lynx `main.web.bundle` / `main.lynx.bundle` keep fixed filenames for compatibility with older hosts and clients that load the fixed entry directly; their cache version comes from the fallback page declaration (see above). Since version 2.22.0, the toolchain generates a versioned `static/index.html`. After upgrading, remove any custom scripts that duplicate this step.
 - Check that the HTML declaration in the final ZIP matches the packaged bundle hash. Then open the fallback page under a deployment subpath and confirm that the browser requests the new URL. Clients with a year-long cached response can keep using the old bytes even after the server changes the headers for that URL.
 
 
@@ -385,7 +391,7 @@ The host supports the UPnP event subscription extension methods `SUBSCRIBE` and 
 
 To listen for SSDP multicast, use `songloft.net.udpBind({address: "0.0.0.0:1900", reuseAddress: true})`, followed by `udpJoinMulticast(socketId, "239.255.255.250")`. `reuseAddress` defaults to false and sets only `SO_REUSEADDR`; other sockets on that port must also allow reuse, or binding still fails. Older hosts ignore this option. Declare the `net` permission and close the socket when disabled. Active UDP sockets prevent idle eviction of the plugin.
 
-Outbound TCP connections use `songloft.net.tcpConnect(host, port, options?)`, returning a socket handle with `send()/onData()/onClose()/close()`, also requiring the `net` permission. Data reception reuses UDP's host-event push model. **`data` is base64-encoded raw bytes** (`btoa` on send, `atob` on onData): TCP is a byte stream, and a single read may split a multi-byte UTF-8 character; a raw string would be replaced with U+FFFD by `json.Marshal` and permanently corrupted, so plugins must accumulate bytes across chunks before decoding. Only private / loopback / link-local addresses are allowed (anti-SSRF); the 8-sockets-per-plugin quota is counted independently from UDP, and a plugin with active TCP connections is not idle-evicted. Typical use: controlling a local MPD (idle event push on port 6600).
+Outbound TCP connections use `songloft.net.tcpConnect(host, port, options?)`, returning a socket handle with `send()/onData()/onClose()/close()`, also requiring the `net` permission. Data reception reuses UDP's host-event push model. **`data` is base64-encoded raw bytes** (`btoa` on send, `atob` on onData): TCP is a byte stream, and a single read may split a multi-byte UTF-8 character; a raw string would be replaced with U+FFFD by `json.Marshal` and permanently corrupted, so plugins must accumulate bytes across chunks before decoding. The 8-sockets-per-plugin quota is counted independently from UDP, and a plugin with active TCP connections is not idle-evicted. Typical use: controlling a local MPD (idle event push on port 6600). TCP and plugin HTTP share the [outbound restriction](#plugin-network-restriction).
 
 **Return value structure:**
 
@@ -398,6 +404,8 @@ Outbound TCP connections use `songloft.net.tcpConnect(host, port, options?)`, re
     body: "..."               // Response body (string)
 }
 ```
+
+Plugins can return redirects using `Location`. The host manages session cookies, CORS, and HTTP connection and message framing headers and filters them out of plugin responses.
 
 **Example: Route Dispatch**
 
@@ -421,6 +429,8 @@ function onHTTPRequest(req) {
 ### onWebSocket(req, socket)
 
 Called when a client connects to `/api/v1/jsplugin/{entryPath}/...` and initiates a WebSocket upgrade. The plugin must declare the `websocket` permission. `onWebSocket` should register message/close/error callbacks and then return; the connection lifecycle is managed by the host.
+
+The browser's `Origin` must match the request host and port. Reverse proxies need to preserve the browser's `Host` header, including any non-default port. Native clients can omit `Origin`. The limit for each incoming message is 1 MiB.
 
 **Structure of the `req` parameter:**
 
@@ -464,6 +474,10 @@ All APIs are accessed through the global `songloft` object.
 Use the standard global `fetch` function to make HTTP requests (provided by a runtime polyfill, returns a Promise). **No permission declaration required.**
 
 The host runtime's `fetch` and `songloft.net.httpStream` give priority to Songloft's global HTTP proxy setting (`/settings/http-proxy`). Changes take effect for subsequent requests without restarting or reloading plugins. When the setting is empty, the runtime uses the process's `HTTP_PROXY`, `HTTPS_PROXY`, and `NO_PROXY` variables, including lowercase forms. Loopback destinations connect directly. This rule applies to plugin backend requests. Page-side `fetch` is handled by the browser.
+
+<a id="plugin-network-restriction"></a>
+
+Manage **plugin outbound restriction** in Settings → Network in Flutter or Settings → Network Proxy in Lynx. The API is `GET/PUT /api/v1/settings/plugin-network-restriction`. By default, plugin TCP and HTTP can reach public and private addresses. When enabled, private, loopback, link-local, carrier shared, and benchmarking addresses must match the existing IP/CIDR allowlist at `/api/v1/settings/proxy-private-allowlist`. The host checks the actual destination when connecting and applies the same rule to HTTP redirects. Restricted mode rejects HTTP requests that require a proxy whose actual destination the host cannot verify. Changes apply to new connections and requests. Established TCP connections and HTTP streams already being read can continue. Plugin credentials cannot update the switch or the shared allowlist.
 
 ```javascript
 // GET
@@ -661,6 +675,10 @@ Playlist member results (including `brief: true`) also contain `playlist_added_a
 Hosts containing #558 support provide `await songloft.playlists.replaceSongs(playlistId, songIds)` (`playlists.write`). Regular playlists only: membership and order are replaced within one UnitOfWork transaction. An empty array clears membership. Missing, duplicate or incompatible IDs are rejected, and any write failure rolls back. Built-in playlists cannot use this whole-membership replacement API; existing add/remove/reorder methods are unaffected.
 
 Directory sync may call `await songloft.songs.create(inputs, { probeMetadata: false })` (`songs.write`) to import records without background audio probing. Omitting this option preserves automatic metadata completion. It does not download files or change playback resolution. If the atomic method is missing on older hosts, stop sync and request an upgrade instead of falling back to clear-then-add.
+
+### songloft.events — Playback events
+
+Call `songloft.events.onPlayEvent(handler)` to subscribe to playback events and `songloft.events.offPlayEvent()` to unsubscribe. Both methods work without a permission declaration in `plugin.json`.
 
 ### songloft.events — Playlist membership changes
 
@@ -1028,7 +1046,7 @@ Consistent with `AllPermissions` in the backend's `internal/jsplugin/permissions
 | `persistent-storage` | Read/write persistent storage that remains after the plugin is uninstalled |
 | `net` | Use network sockets (UDP / outbound TCP) and cancellable HTTP body reads |
 | `net:insecure-tls` | Allow `fetch` to skip TLS certificate verification via `X-Fetch-Insecure` (self-signed / bare-IP access to self-hosted devices). **Not covered by `net`; must be declared separately** |
-| `fs.*` | File system wildcard (covers `fs`, `fs:music`, `fs:external`) |
+| `fs.*` | File system wildcard (covers `fs`). Declare `fs:music` or `fs:external` explicitly to access the music library or external directories. |
 
 > Note: capabilities such as network requests (`fetch`), timers (`setTimeout/setInterval`), and logging **require no permission declaration**; they are default host capabilities.
 
@@ -1224,6 +1242,8 @@ Lynx and Flutter hosts report `player.playerBar`, `player.openPlayer`, and `play
 Use the capability list to decide which controls to show. WebView plugins use `player` from `@songloft/client-sdk`, and native Lynx plugins use `player` from `@songloft/lynx-plugin-sdk`. Both npm packages provide `player.openPlayer()` and `player.openQueue()` as parameterless `Promise<void>` methods starting in `2.26.0`. Fullscreen playback needs a current song. Queue access is available independently of the bar declaration.
 
 HTML plugins without a build step can use the updated `window.SongloftPlugin.player`. With an earlier script that supports `invokeHost` and reply acknowledgements, check the host capability and call `window.SongloftPlugin.invokeHost('player', 'openPlayer')` or `window.SongloftPlugin.invokeHost('player', 'openQueue')`.
+
+When a mobile Lynx host advertises `player.notificationLyric`, HTML plugins can use `getNotificationLyric()`, `setNotificationLyric({ line, inTitle })`, and `clearNotificationLyric()` to temporarily control the car Bluetooth lyric line. Plugins without a build step use the updated `window.SongloftPlugin.player`. With an earlier script, call the same methods through `window.SongloftPlugin.invokeHost('player', method, params)`. Changing songs or leaving the plugin page releases the title. [Host API reference](https://github.com/songloft-org/songloft-player-lynx/blob/main/docs/en/reference/plugin-client-sdk.md#plugin-car-bluetooth-lyrics)
 
 ### Plugin audio effects
 
@@ -1656,10 +1676,10 @@ These constraints target maintainers changing the host's `internal/jsplugin`; pl
 
 ### New permission sync checklist
 
-A new permission constant must be added in three places, or plugins cannot use it at all:
+A new permission constant must be added in three places:
 
 1. `AllPermissions` in the host's `internal/jsplugin/permissions.go`
-2. `VALID_PERMISSIONS` in `plugins/toolchain/packages/plugin-builder/src/manifest.ts` — **this one hard-fails at build time** (`unknown permission: xxx`), so missing it means the plugin cannot even produce an artifact
+2. `VALID_PERMISSIONS` in `plugins/toolchain/packages/plugin-builder/src/manifest.ts`. Build and validation warn about unknown permission names and continue.
 3. `AVAILABLE_PERMISSIONS` in `plugins/toolchain/packages/create-songloft-plugin/src/index.ts` (the scaffold's checklist)
 
 `ValidatePermissions` deliberately **only warns on unknown permissions rather than rejecting**: it sits on the mandatory install/update path, and rejecting would make a plugin declaring a new permission uninstallable on older hosts. `minHostVersion` is purely informational and never enforced; still wait for host adoption before shipping a plugin that needs the new permission.

@@ -192,8 +192,12 @@ func GetExtFromContentType(contentType string) string {
 		return ".flac"
 	case strings.Contains(ct, "audio/ogg"), strings.Contains(ct, "audio/opus"):
 		return ".ogg"
-	case strings.Contains(ct, "audio/x-m4a"), strings.Contains(ct, "audio/mp4"), strings.Contains(ct, "video/mp4"):
+	case strings.Contains(ct, "audio/x-m4a"), strings.Contains(ct, "audio/mp4"):
 		return ".m4a"
+	case strings.Contains(ct, "video/mp4"):
+		// video/mp4 可能带视频轨，扩展名必须保留 mp4；否则播放缓存回填会落成
+		// 含视频轨的 .m4a，与冷缓存原格式下载的 .mp4 不一致。
+		return ".mp4"
 	case strings.Contains(ct, "audio/webm"), strings.Contains(ct, "video/webm"):
 		return ".webm"
 	case strings.Contains(ct, "video/x-matroska"), strings.Contains(ct, "audio/x-matroska"):
@@ -207,13 +211,45 @@ func GetExtFromContentType(contentType string) string {
 	}
 }
 
+// lruCachePath makes paths from stored metadata and directory walks comparable.
+func lruCachePath(path string) string {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	return absolute
+}
+
+// touchLRUCache records access by path so different formats keep independent ages.
+func (c *CacheService) touchLRUCache(path string) {
+	path = lruCachePath(path)
+	c.lruMu.Lock()
+	if c.lruIndex == nil {
+		c.lruIndex = make(map[string]time.Time)
+	}
+	c.lruIndex[path] = time.Now()
+	c.lruMu.Unlock()
+}
+
+// removeCachedFile removes a file and its access record together.
+func (c *CacheService) removeCachedFile(path string) error {
+	path = lruCachePath(path)
+	c.lruMu.Lock()
+	defer c.lruMu.Unlock()
+	err := os.Remove(path)
+	if err == nil || os.IsNotExist(err) {
+		delete(c.lruIndex, path)
+	}
+	return err
+}
+
 // loadLRUIndex 启动时从文件系统 mtime 加载 LRU 索引
 func (c *CacheService) loadLRUIndex() {
 	c.lruMu.Lock()
 	defer c.lruMu.Unlock()
 
 	count := 0
-	err := filepath.Walk(c.getCacheDir(), func(path string, info os.FileInfo, err error) error {
+	err := filepath.Walk(lruCachePath(c.getCacheDir()), func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil // 跳过无法访问的文件
 		}
@@ -224,14 +260,8 @@ func (c *CacheService) loadLRUIndex() {
 		if strings.HasSuffix(info.Name(), ".tmp") {
 			return nil
 		}
-		// 从文件名提取 hash（文件名格式：hash.ext）
-		name := info.Name()
-		ext := filepath.Ext(name)
-		hash := strings.TrimSuffix(name, ext)
-		if hash != "" {
-			c.lruIndex[hash] = info.ModTime()
-			count++
-		}
+		c.lruIndex[path] = info.ModTime()
+		count++
 		return nil
 	})
 	if err != nil {
@@ -363,7 +393,8 @@ func (c *CacheService) EvictLRU() {
 	var files []fileInfo
 	var totalSize int64
 
-	err := filepath.Walk(c.getCacheDir(), func(path string, info os.FileInfo, err error) error {
+	cacheDir := lruCachePath(c.getCacheDir())
+	err := filepath.Walk(cacheDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return nil
 		}
@@ -402,7 +433,7 @@ func (c *CacheService) EvictLRU() {
 	c.lruMu.RLock()
 	for _, f := range files {
 		lastAccess := f.modTime
-		if t, ok := c.lruIndex[f.hash]; ok {
+		if t, ok := c.lruIndex[f.filePath]; ok {
 			lastAccess = t
 		}
 
@@ -439,13 +470,16 @@ func (c *CacheService) EvictLRU() {
 		if totalSize <= maxSize {
 			break
 		}
+		if c.lruIndex[entry.filePath].After(entry.lastAccess) {
+			continue // 生成候选列表后又访问或替换过，留到下轮重新排序。
+		}
 		if err := os.Remove(entry.filePath); err != nil {
 			slog.Warn("LRU 淘汰删除文件失败", "path", entry.filePath, "error", err)
 			continue
 		}
 		totalSize -= entry.size
-		delete(c.lruIndex, entry.hash)
-		cleanEmptyParentDirs(filepath.Dir(entry.filePath), c.getCacheDir())
+		delete(c.lruIndex, entry.filePath)
+		cleanEmptyParentDirs(filepath.Dir(entry.filePath), cacheDir)
 		evicted++
 		slog.Debug("LRU 淘汰缓存文件", "hash", entry.hash, "size", entry.size)
 	}

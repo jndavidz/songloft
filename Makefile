@@ -5,7 +5,7 @@ GO_VERSION=1.26
 GOFLAGS=-v
 
 # 版本信息
-VERSION ?= 2.13.13
+VERSION ?= 2.13.15
 GIT_COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 BUILD_TIME ?= $(shell date -u '+%Y-%m-%d_%H:%M:%S')
 BUILD_TYPE ?=
@@ -243,10 +243,11 @@ build-all-prod: build-linux-prod build-windows-prod build-darwin-prod ## 编译�
 build-all-prod-lite: build-linux-prod-lite build-windows-prod-lite build-darwin-prod-lite ## 编译所有平台版本（生产环境，精简版）
 	@echo "$(GREEN)✓ 所有平台精简版编译完成$(NC)"
 
+# Android 通过 Bionic 的 getaddrinfo 使用系统 DNS。
 .PHONY: build-cross
 build-cross: ## 交叉编译（用法：make build-cross GOOS=linux GOARCH=amd64 OUTPUT=songloft-linux-amd64 [EXTRA_TAGS=lite]）
 	@echo "$(BLUE)正在编译 $(GOOS)/$(GOARCH)...$(NC)"
-	CGO_ENABLED=0 GOOS=$(GOOS) GOARCH=$(GOARCH) $(if $(GOARM),GOARM=$(GOARM)) GOAMD64=v1 go build $(GOFLAGS) $(if $(strip $(_DEV_TAG) $(EXTRA_TAGS)),-tags "$(strip $(_DEV_TAG) $(EXTRA_TAGS))") -ldflags="$(LDFLAGS)" -o $(OUTPUT) .
+	CGO_ENABLED=$(if $(filter android,$(GOOS)),1,0) GOOS=$(GOOS) GOARCH=$(GOARCH) $(if $(GOARM),GOARM=$(GOARM)) GOAMD64=v1 go build $(GOFLAGS) $(if $(strip $(_DEV_TAG) $(EXTRA_TAGS)),-tags "$(strip $(_DEV_TAG) $(EXTRA_TAGS))") -ldflags="$(LDFLAGS)" -o $(OUTPUT) .
 	@if command -v upx >/dev/null 2>&1 && echo " linux/amd64 linux/arm64 windows/amd64 " | grep -q " $(GOOS)/$(GOARCH) "; then \
 		echo "$(BLUE)正在使用 UPX 压缩...$(NC)"; \
 		upx -9 $(OUTPUT) >/dev/null 2>&1 || true; \
@@ -386,7 +387,7 @@ swagger: ## 生成/更新 Swagger API 文档
 		sed -i 's|^// @version .*|// @version $(VERSION)|' main.go
 	@echo "$(BLUE)正在生成 Swagger 文档...$(NC)"
 	@which swag > /dev/null || (echo "$(BLUE)swag 未安装，正在自动安装...$(NC)" && go install github.com/swaggo/swag/cmd/swag@latest)
-	swag init
+	swag init --exclude tmp
 	@echo "$(GREEN)✓ Swagger 文档生成完成（版本: $(VERSION)）$(NC)"
 
 .PHONY: bump

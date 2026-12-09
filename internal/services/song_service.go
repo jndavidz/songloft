@@ -91,7 +91,8 @@ type SongService struct {
 	songs               SongRepository
 	tx                  Transactor
 	metadataExtractor   *MetadataExtractor
-	scanner             atomic.Pointer[Scanner] // 配置变更时经 SetScanner 原子替换，doScanAndImport 等在 goroutine 中读取
+	scanner             atomic.Pointer[Scanner]             // 配置变更时经 SetScanner 原子替换，doScanAndImport 等在 goroutine 中读取
+	validateScanRoot    func(context.Context, string) error // Optional authorization check, set before startup.
 	scanProgressManager *ScanProgressManager
 	configService       *ConfigService
 	playlistAutoCreator PlaylistAutoCreator
@@ -126,6 +127,24 @@ func NewSongService(
 // SetScanner 更新扫描器引用（配置变更时调用）
 func (s *SongService) SetScanner(scanner *Scanner) {
 	s.scanner.Store(scanner)
+}
+
+func (s *SongService) MusicPath() string {
+	return s.scanner.Load().GetMusicPath()
+}
+
+func (s *SongService) SetScanRootValidator(validate func(context.Context, string) error) {
+	s.validateScanRoot = validate
+}
+
+// ChangeMusicPath serializes a package's library switch with scan and metadata writes.
+func (s *SongService) ChangeMusicPath(change func() error) (busy bool, err error) {
+	s.localWriteMu.Lock()
+	defer s.localWriteMu.Unlock()
+	if s.scanProgressManager.IsScanning() || s.scanProgressManager.GetProgress().Status == ScanStatusCancelling {
+		return true, nil
+	}
+	return false, change()
 }
 
 // SetCacheService 注入 cache 服务,使 Delete/BatchDelete 能联动清理 cache 文件。
@@ -2043,7 +2062,17 @@ func (s *SongService) scanAndImport(ctx context.Context, reimport bool, scopeRoo
 		}
 	}()
 
-	scanResult, err := s.scanner.Load().ScanFilesWithCueInDirs(ctx, scopeRoots, func(count int) {
+	scanner := s.scanner.Load()
+	if s.validateScanRoot != nil {
+		if err := s.validateScanRoot(ctx, scanner.GetMusicPath()); err != nil {
+			s.scanProgressManager.Fail(err)
+			return
+		}
+		if len(scopeRoots) == 0 {
+			scopeRoots = []string{scanner.GetMusicPath()}
+		}
+	}
+	scanResult, err := scanner.ScanFilesWithCueInDirs(ctx, scopeRoots, func(count int) {
 		s.scanProgressManager.SetDiscoveredFiles(count)
 	})
 	if scanResult != nil {
@@ -2123,6 +2152,12 @@ func (s *SongService) scanAndImport(ctx context.Context, reimport bool, scopeRoo
 		toProcess = append(toProcess, item)
 	}
 
+	if s.validateScanRoot != nil {
+		if err := s.validateScanRoot(ctx, scanner.GetMusicPath()); err != nil {
+			s.scanProgressManager.Fail(err)
+			return
+		}
+	}
 	cleanedCount := s.cleanStaleRecords(ctx, files, existingPaths, scopeRoots)
 	if cleanedCount > 0 {
 		s.scanProgressManager.SetCleanedFiles(cleanedCount)
@@ -2569,20 +2604,18 @@ func (s *SongService) UpdateRadioModeBatch(ctx context.Context, ids []int64, mod
 		}
 	}
 
-	updated, err := s.songs.UpdateRadioModeBatch(ctx, ids, mode, isVideo)
-	if err != nil {
-		return 0, fmt.Errorf("update radio mode batch: %w", err)
-	}
 	if mode == models.RadioModeAuto {
-		for _, song := range songs {
-			song.RadioMode = models.RadioModeAuto
-		}
-		s.RefreshRadioModes(ctx, songs)
+		return s.updateAutoRadioModeBatch(ctx, ids, songs, isVideo)
 	}
-	return updated, nil
+	return s.songs.UpdateRadioModeBatch(ctx, ids, mode, isVideo)
 }
 
 var ErrInvalidRadioModeBatch = errors.New("invalid radio mode batch")
+
+var (
+	ErrRadioProbeBusy        = errors.New("another radio mode batch is probing sources")
+	ErrRadioModeBatchChanged = errors.New("radio stations changed during probing")
+)
 
 func (s *SongService) SetRadioSourceProbe(probe *RadioSourceProbe) {
 	s.radioProbe = probe

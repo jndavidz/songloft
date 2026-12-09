@@ -64,13 +64,13 @@
 ## 🖼️ Screenshots
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/songloft-org/songloft/main/docs/public/screenshots/home-desktop.png" alt="Home · Desktop" width="600">
+  <img src="docs/public/screenshots/home-desktop.webp" alt="Lynx Web Home · Desktop" width="600" height="375">
 </p>
 <p align="center">
-  <img src="https://raw.githubusercontent.com/songloft-org/songloft/main/docs/public/screenshots/player-mobile.png" alt="Immersive Player · Mobile" width="240">
+  <img src="docs/public/screenshots/player-mobile.webp" alt="Lynx Web Immersive Player · Phone" width="240" height="519">
 </p>
 
-> 📸 More screens (library, playlists, settings, etc. — desktop / mobile with light / dark themes) are in the **[Screenshot Gallery](docs/en/screenshots.md)**.
+> 📸 See Lynx Web on desktop, tablet, and phone in light and dark themes in the **[Screenshot Gallery](docs/en/screenshots.md)**.
 
 ## ⚖️ Copyright and Disclaimer
 
@@ -87,10 +87,18 @@ Songloft is a **self-hosted tool for personal use**, designed to help users mana
 - 🏠 **For personal, non-commercial use only** — Using this project for commercial purposes, publicly distributing copyrighted content, or building public services aimed at an unspecified general audience is strictly prohibited
 - ⚠️ **Use at your own risk** — Any legal liability, disputes, or losses arising from improper use of this project (including but not limited to infringement of third-party copyrights) are borne solely by the user. The authors and contributors of this project assume no responsibility
 - 📩 **Infringement reports** — If you are a copyright holder and believe that this project's code, documentation, or officially distributed plugins infringe your legitimate rights, please contact us via [GitHub Issues](https://github.com/songloft-org/songloft/issues) or email (im.hanxi@gmail.com), and we will handle it promptly after verification. For infringement issues concerning third-party community plugins, please contact the maintainer of that plugin directly
-- ™️ **Trademark notice** — All brands, protocols, and product names mentioned in this project and its built-in plugins (including but not limited to "MIoT", "Bluetooth", "Android", "iOS", "macOS", "Windows", "Docker", etc.) belong to their respective trademark owners. These names appear solely for interoperability and nominative fair use purposes. **Songloft is not affiliated with the aforementioned trademark holders, nor has it received any form of authorization or endorsement from them**. See [NOTICE](./NOTICE) for details
+- ™️ **Trademark notice** — All brands, protocols, and product names mentioned in this project and its built-in plugins (including but not limited to "Bluetooth", "Android", "iOS", "macOS", "Windows", "Docker", etc.) belong to their respective trademark owners. These names appear solely for interoperability and nominative fair use purposes. **Songloft is not affiliated with the aforementioned trademark holders, nor has it received any form of authorization or endorsement from them**. See [NOTICE](./NOTICE) for details
 - 🔒 **Privacy** — No user data is ever collected. Official builds report only anonymous operational stats (version, crash traces); self-compiled builds have zero telemetry. See [PRIVACY.md](./PRIVACY.md) for details
 
 > 💡 We respect and support intellectual property protection. If you enjoy an artist's work, please purchase or subscribe through official channels to support the creators.
+
+## Install with an AI assistant
+
+Paste the line below into your AI assistant. It will ask which device you want to use, then help install Songloft with the tools available in your session or walk you through each click. [Beginner’s guide to AI-assisted installation](./docs/en/ai-install.md)
+
+```text
+Please follow the official Songloft guide at https://songloft.hanxi.cc/en/ai-install to help me install Songloft step by step, starting by asking which device to use, doing what I authorize or telling me what to click, then asking if I want plugins or client downloads.
+```
 
 ## 📋 Editions
 
@@ -118,6 +126,7 @@ Includes the web frontend, works out of the box:
 | 🐧 Linux | x86_64 | [songloft-linux-amd64](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-amd64) |
 | 🐧 Linux | ARM64 | [songloft-linux-arm64](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-arm64) |
 | 🐧 Linux | ARMv7 | [songloft-linux-armv7](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-armv7) |
+| 🤖 Android (Termux) | ARM64 | `songloft-android-arm64` · [Stable Assets](https://github.com/songloft-org/songloft/releases/latest) · [songloft-android-arm64 (dev)](https://github.com/songloft-org/songloft/releases/download/dev/songloft-android-arm64) |
 | 🍎 macOS | x86_64 (Intel) | [songloft-darwin-amd64](https://github.com/songloft-org/songloft/releases/latest/download/songloft-darwin-amd64) |
 | 🍎 macOS | ARM64 (Apple Silicon) | [songloft-darwin-arm64](https://github.com/songloft-org/songloft/releases/latest/download/songloft-darwin-arm64) |
 | 🪟 Windows | x86_64 | [songloft-windows-amd64.exe](https://github.com/songloft-org/songloft/releases/latest/download/songloft-windows-amd64.exe) |
@@ -132,6 +141,7 @@ Does not include the web frontend, smaller in size:
 | 🐧 Linux | x86_64 | [songloft-linux-amd64-lite](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-amd64-lite) |
 | 🐧 Linux | ARM64 | [songloft-linux-arm64-lite](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-arm64-lite) |
 | 🐧 Linux | ARMv7 | [songloft-linux-armv7-lite](https://github.com/songloft-org/songloft/releases/latest/download/songloft-linux-armv7-lite) |
+| 🤖 Android (Termux) | ARM64 | `songloft-android-arm64-lite` · [Stable Assets](https://github.com/songloft-org/songloft/releases/latest) · [songloft-android-arm64-lite (dev)](https://github.com/songloft-org/songloft/releases/download/dev/songloft-android-arm64-lite) |
 | 🍎 macOS | x86_64 (Intel) | [songloft-darwin-amd64-lite](https://github.com/songloft-org/songloft/releases/latest/download/songloft-darwin-amd64-lite) |
 | 🍎 macOS | ARM64 (Apple Silicon) | [songloft-darwin-arm64-lite](https://github.com/songloft-org/songloft/releases/latest/download/songloft-darwin-arm64-lite) |
 | 🪟 Windows | x86_64 | [songloft-windows-amd64-lite.exe](https://github.com/songloft-org/songloft/releases/latest/download/songloft-windows-amd64-lite.exe) |
@@ -278,6 +288,17 @@ ADMIN_USERNAME=admin ADMIN_PASSWORD='your_strong_password' ./songloft
 > xattr -d com.apple.quarantine ./songloft
 > ```
 
+#### 🤖 Android (Termux)
+
+On ARM64 devices running Android 7.0 or later, look for `songloft-android-arm64` in the stable Release Assets. If it is missing, download it from the [dev Release](https://github.com/songloft-org/songloft/releases/tag/dev). This build uses Android's system DNS. Keep the executable in Termux's home directory. To upgrade an existing installation, launch it from the same working directory with your existing database and music paths.
+
+```bash
+chmod +x songloft-android-arm64
+./songloft-android-arm64
+```
+
+Install the Termux media tools with `pkg install ffmpeg` for media probing and transcoding.
+
 #### 🪟 Windows
 
 ```powershell
@@ -293,6 +314,18 @@ $env:ADMIN_USERNAME = "admin"
 $env:ADMIN_PASSWORD = "your_strong_password"
 .\songloft.exe
 ```
+
+### Native fnOS Installation
+
+The first stable release after v2.13.15 will include FPKs. Both stable and dev releases initially provide unsigned FPKs for manual installation on test devices. [Stable](https://github.com/songloft-org/songloft/releases/latest) · [Dev](https://github.com/songloft-org/songloft/releases/tag/dev)
+
+In the release's Assets section, choose `songloft-fnos-amd64.fpk` for Intel or AMD systems or `songloft-fnos-arm64.fpk` for ARM64.
+
+1. Install the FPK manually in the fnOS App Center, choose a storage volume, and set the Songloft admin username, password, and service port in the install wizard.
+2. Grant Songloft access to the existing music folder in the fnOS app settings. Scanning and playback require read access. Writing tags and downloading songs to the library require write access.
+3. Open Songloft from the fnOS desktop, sign in, choose an authorized folder, and click Save and scan. To change the folder later, visit `http://<NAS address>:<service port>/fnos/setup`.
+
+The native package requires fnOS 1.2.1200 or later. The default port is `58091`. Choose another port if it is in use. After installing, select Songloft in the fnOS app settings to change the username, password, or port. [Building and signing fnOS packages](https://github.com/songloft-org/songloft/blob/main/integrations/fnos/README.en.md)
 
 ### 🐳 Option 2: Docker Deployment
 
@@ -392,6 +425,8 @@ Clicking the badge above opens the "Add add-on repository" dialog in your own Ho
 Put your music in Home Assistant's media folder (`/media`) or share folder (`/share`) to have it scanned. Data is persisted in the add-on's `/data` directory and survives reinstalls.
 
 > 🔐 **Security**: the default `admin/admin` credentials are for local testing only. Set a strong password on the Configuration tab before exposing this instance.
+
+Community developers can use the [media player API](docs/en/media-players.md) to build Home Assistant integrations that discover and control smart speakers, playback groups and Lynx players on an existing Songloft instance. The add-on runs a Songloft server on HAOS.
 
 ## 📋 Usage Flow
 

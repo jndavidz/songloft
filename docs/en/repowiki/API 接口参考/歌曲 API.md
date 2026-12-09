@@ -433,7 +433,7 @@ Writes metadata to the database and the local audio file tags (local songs only)
 
 **Path:** `/api/v1/songs/organize` | **Authentication:** BearerAuth
 
-Batch-moves/renames local song files. `target_path` is a path relative to `music_path` (including directory and file name), and the extension must match the original file.
+Moves or renames local song files in a batch. `target_path` must be relative to the server's configured `music_path` and include the directory and file name. The extension must match the original file. After confirming the preview, reuse `id` and `target_path` from the corresponding preview request.
 
 **Request body** (array):
 
@@ -451,7 +451,7 @@ Batch-moves/renames local song files. `target_path` is a path relative to `music
 ]
 ```
 
-**Errors:** `400` Invalid request / empty list / `music_path` not set | `500` Not configured
+An invalid request body or empty list returns HTTP `400`. If `music_path` is unset, the response is HTTP `200` with `status: "error"` for each item.
 
 ---
 
@@ -463,7 +463,9 @@ Dry-run preview of directory organization changes; **does not move any files or 
 
 **Request body** (array): Same as `/songs/organize` (`id` + `target_path`).
 
-**Success response (200):** An array of `OrganizePreviewResult`, each item containing `status` (`ok` / `conflict` / `skip` / `error`), `old_path`, and `new_path`.
+HTTP `200` returns an array of `OrganizePreviewResult` items. Each item includes `id` and `status` (`ok` / `conflict` / `skip` / `error`). When path resolution succeeds, it also includes `old_path` and `new_path`.
+
+`new_path` already includes the server's `music_path`. With `music_path` set to `/app/music`, a `target_path` of `Artist/Album/Track.flac` produces a preview `new_path` of `/app/music/Artist/Album/Track.flac`. After confirming the preview, send `Artist/Album/Track.flac` as `target_path` to execute the move. Sending the example's `new_path` directly as `target_path` makes the server prepend the library root again, yielding `/app/music/app/music/Artist/Album/Track.flac`.
 
 **Errors:** `400` Invalid request / empty list
 
@@ -499,7 +501,7 @@ Called by the client when a song starts playing, finishes playing, or is skipped
 
 | Parameter | Type | Required | Description |
 |------|------|------|------|
-| `source` | string | No | Caller source identifier, e.g., `songloft-player` (official client), `miot` (Xiao AI speaker plugin) |
+| `source` | string | No | Caller source identifier, e.g., `songloft-player` (official client), `miot` (smart speaker plugin) |
 | `type` | string | No | Event type: `play` (start playing) / `finish` (finished playing, default) / `skip` (user skipped) |
 | `context_type` | string | No | Playback context type, **only effective when `type=play`**: `playlist`, `tag`, or a facet dimension (`artist`/`album`/`genre`/`year`/`decade`/`language`/`style`) |
 | `context_key` | string | No | Playback context identifier, **only effective when `type=play`**: playlist ID for `playlist`, tag ID for `tag`, the dimension value (e.g. artist name) for facets |

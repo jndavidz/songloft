@@ -116,14 +116,15 @@ songloft/
 ├── pkg/                        # Public packages
 │   └── tag/                    # Audio metadata read/write library
 ├── clients/                    # Client collection
-│   ├── player/                 # Flutter frontend (standalone subrepo)
+│   ├── player-flutter/         # Flutter client (submodule)
 │   │   └── lib/                # Dart source code
 │   │       ├── config/         # API configuration, deployment mode
 │   │       ├── core/           # Networking, routing, theming, storage, audio
 │   │       ├── features/       # Feature modules (auth / startup / home / library / player / playlist / settings / jsplugin / dlna)
 │   │       └── shared/         # Shared layouts, models, components
-│   ├── player-lynx/            # Lynx client (submodule)
+│   ├── player-lynx/            # ReactLynx client and default Web frontend
 │   ├── player-build/           # Lynx Web build artifacts (go:embed)
+│   ├── themes/                 # Official theme catalog (submodule)
 │   └── tv/                     # Android TV client (submodule)
 ├── plugins/                    # Plugin ecosystem
 │   ├── toolchain/              # JS plugin development toolchain (SDK + Builder + scaffolding)
@@ -132,12 +133,11 @@ songloft/
 │   ├── tracely/                # Observability monitoring tool (submodule, separate Go module)
 │   └── ffmpeg-builder/         # FFmpeg builder (submodule)
 ├── integrations/               # Third-party integrations
+│   ├── fnos/                   # fnOS FPK packaging
 │   └── home-assistant/         # Home Assistant add-on (submodule)
 ├── scripts/                    # Build and release scripts
 └── docs/                       # Project documentation
 ```
-
-<a id="build-system"></a>
 
 ## Build System
 
@@ -163,9 +163,10 @@ songloft/
 ### Frontend Build
 
 ```bash
-make build-frontend-web-embedded   # Embedded mode (hides API address UI)
-make build-frontend-web            # Standalone deployment build
-make build-frontend-all            # All platforms supported by the current system
+make build-frontend-web-embedded         # Lynx Web, default embedded build
+make build-frontend-flutter-web-embedded # Flutter Web, alternative embedded build
+make build-frontend-web                  # Flutter Web, standalone build
+make build-frontend-all                  # Flutter platforms supported by the current OS
 ```
 
 <a id="docker-entrypoint"></a>
@@ -228,6 +229,17 @@ See the Docker sections in the [quick start](quick-start.md) for non-root operat
 | **configs** | System configuration | key(unique), value(JSON) |
 | **auth_tokens** | Authentication tokens | token_id, token_type(access/refresh), expires_at, revoked_at |
 | **js_plugins** | JS plugin info | name, version, entry_path, main, permissions, file_path, status(active/inactive/error), zip_hash, entry_hash |
+| **plugin_storage** | Plugin persistent key-value storage | plugin_entry_path, key, value |
+| **play_history** | Context-specific play history | context_type, context_key, song_id, played_at, play_count |
+| **theme_packs** | Declarative theme packs | theme_id, name, schema_version, raw_json |
+| **song_tags** | User-defined tags | name, color |
+| **song_tag_links** | Links between songs and tags | song_id, tag_id |
+| **artists** | Normalized artist identities | name, normalized_key |
+| **song_artists** | Links between songs and artists | song_id, artist_id, role, position |
+| **personal_tokens** | Permanent access tokens | token_hash, prefix, last_used_at, revoked_at |
+| **playlist_progress** | Playlist resume state | playlist_id, song_id, position_ms, play_mode, completed, version |
+| **media_player_clients** | Registered playback devices | id, name, platform, revision, enabled |
+| **playlist_create_requests** | Playlist-creation idempotency records | request_id, request_hash, playlist_id |
 
 ### Index Design
 
@@ -240,7 +252,7 @@ See the Docker sections in the [quick start](quick-start.md) for non-root operat
 
 ### Triggers
 
-All tables are configured with an `updated_at` auto-update trigger.
+The `songs`, `playlists`, `configs`, `js_plugins`, `plugin_storage`, and `theme_packs` tables have triggers that maintain `updated_at`.
 
 ### Seed Data
 

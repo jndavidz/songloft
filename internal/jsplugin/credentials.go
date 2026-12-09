@@ -68,8 +68,10 @@ func (m *Manager) ensureCredentialPolicyDefaults() {
 	}
 
 	until := time.Now().UTC()
-	if plugins, err := m.repo.GetAll(context.Background()); err == nil && len(plugins) > 0 {
-		until = time.Now().Add(defaultLegacyWindow).UTC()
+	if m.repo != nil {
+		if plugins, err := m.repo.GetAll(context.Background()); err == nil && len(plugins) > 0 {
+			until = time.Now().Add(defaultLegacyWindow).UTC()
+		}
 	}
 	if err := m.configService.Set(PluginCredentialLegacyUntilConfigKey, until.Format(time.RFC3339)); err != nil {
 		slog.Warn("初始化插件凭据兼容窗口失败", "error", err)

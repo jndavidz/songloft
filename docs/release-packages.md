@@ -6,10 +6,19 @@
 
 | 下载内容 | 最新正式版 | 最新开发版 | 历史记录 |
 | --- | --- | --- | --- |
-| 后端、Flutter Bundle、Lynx Bundle | [后端正式版](https://github.com/songloft-org/songloft/releases/latest) | [后端 dev](https://github.com/songloft-org/songloft/releases/tag/dev) | [历史](https://github.com/songloft-org/songloft/releases) |
+| 后端、飞牛 FPK、Flutter Bundle、Lynx Bundle | [后端正式版](https://github.com/songloft-org/songloft/releases/latest) | [后端 dev](https://github.com/songloft-org/songloft/releases/tag/dev) | [历史](https://github.com/songloft-org/songloft/releases) |
 | Flutter 标准版 | [Flutter 正式版](https://github.com/songloft-org/songloft-player-flutter/releases/latest) | [Flutter dev](https://github.com/songloft-org/songloft-player-flutter/releases/tag/dev) | [历史](https://github.com/songloft-org/songloft-player-flutter/releases) |
 | Lynx 标准版、HarmonyOS 和 Web | [Lynx 正式版](https://github.com/songloft-org/songloft-player-lynx/releases/latest) | [Lynx dev](https://github.com/songloft-org/songloft-player-lynx/releases/tag/dev) | [历史](https://github.com/songloft-org/songloft-player-lynx/releases) |
 | FFmpeg 平台资产 | [FFmpeg 正式版](https://github.com/hanxi/ffmpeg-builder/releases/latest) | [FFmpeg dev](https://github.com/hanxi/ffmpeg-builder/releases/tag/dev) | [历史](https://github.com/hanxi/ffmpeg-builder/releases) |
+
+## 飞牛 fnOS（后端仓库）
+
+首批正式版 FPK 随 v2.13.15 之后的首个正式版本发布。正式版和 dev 都先提供未签名的 FPK，供测试设备手动安装。提交飞牛应用中心时需要签名包。
+
+| 目标 | 文件名 |
+| --- | --- |
+| 飞牛 x86_64 | `songloft-fnos-amd64.fpk` |
+| 飞牛 ARM64 | `songloft-fnos-arm64.fpk` |
 
 ## Flutter Bundle（后端仓库）
 
@@ -56,11 +65,14 @@
 
 ## 独立后端
 
+Termux 包从 v2.13.15 之后的构建开始提供。正式版 Assets 尚无该文件时，可从 [dev Release](https://github.com/songloft-org/songloft/releases/tag/dev) 下载。Termux 构建需要 Android 7.0 或更高版本，并使用 Android 系统 DNS。
+
 | 目标 | 文件名 |
 | --- | --- |
 | Linux amd64 | `songloft-linux-amd64`、`songloft-linux-amd64-lite` |
 | Linux arm64 | `songloft-linux-arm64`、`songloft-linux-arm64-lite` |
 | Linux armv7 | `songloft-linux-armv7`、`songloft-linux-armv7-lite` |
+| Android ARM64（Termux） | `songloft-android-arm64`、`songloft-android-arm64-lite` |
 | macOS amd64 | `songloft-darwin-amd64`、`songloft-darwin-amd64-lite` |
 | macOS arm64 | `songloft-darwin-arm64`、`songloft-darwin-arm64-lite` |
 | Windows amd64 | `songloft-windows-amd64.exe`、`songloft-windows-amd64-lite.exe` |

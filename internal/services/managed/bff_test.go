@@ -190,7 +190,7 @@ func TestBFF_RequiresAuth(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed secret: %v", err)
 	}
-	authSvc, err := services.NewAuthService(mdb.ConfigRepository(), mdb.TokenRepository(), "admin", "password")
+	authSvc, err := services.NewAuthService(mdb, "admin", "password")
 	if err != nil {
 		t.Fatalf("auth svc: %v", err)
 	}

@@ -11,6 +11,38 @@ import (
 	"time"
 )
 
+const claimPlaylistCreateRequest = `-- name: ClaimPlaylistCreateRequest :execrows
+INSERT INTO playlist_create_requests (request_id, request_hash) VALUES (?, ?)
+ON CONFLICT(request_id) DO NOTHING
+`
+
+type ClaimPlaylistCreateRequestParams struct {
+	RequestID   string
+	RequestHash string
+}
+
+func (q *Queries) ClaimPlaylistCreateRequest(ctx context.Context, arg ClaimPlaylistCreateRequestParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, claimPlaylistCreateRequest, arg.RequestID, arg.RequestHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+const completePlaylistCreateRequest = `-- name: CompletePlaylistCreateRequest :exec
+UPDATE playlist_create_requests SET playlist_id = ? WHERE request_id = ?
+`
+
+type CompletePlaylistCreateRequestParams struct {
+	PlaylistID sql.NullInt64
+	RequestID  string
+}
+
+func (q *Queries) CompletePlaylistCreateRequest(ctx context.Context, arg CompletePlaylistCreateRequestParams) error {
+	_, err := q.db.ExecContext(ctx, completePlaylistCreateRequest, arg.PlaylistID, arg.RequestID)
+	return err
+}
+
 const createPlaylist = `-- name: CreatePlaylist :execlastid
 INSERT INTO playlists (type, name, description, cover_path, cover_url, labels, position)
 VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -95,9 +127,17 @@ func (q *Queries) GetMaxPlaylistPosition(ctx context.Context) (int64, error) {
 const getPlaylistByID = `-- name: GetPlaylistByID :one
 SELECT p.id, p.type, p.name, p.description, p.cover_path, p.cover_url, p.labels,
     p.position, p.sort_by, p.sort_order, p.pinned_at, p.created_at, p.updated_at,
-    COALESCE(cnt.song_count, 0) as song_count
+    COALESCE(cnt.song_count, 0) as song_count,
+    CAST(COALESCE(cnt.total_duration, 0) AS REAL) as total_duration
 FROM playlists p
-LEFT JOIN (SELECT playlist_id, COUNT(*) as song_count FROM playlist_songs WHERE playlist_id = ? GROUP BY playlist_id) cnt
+LEFT JOIN (
+    SELECT ps.playlist_id, COUNT(*) as song_count,
+        SUM(CASE WHEN s.duration > 0 THEN s.duration ELSE 0 END) as total_duration
+    FROM playlist_songs ps
+    JOIN songs s ON s.id = ps.song_id
+    WHERE ps.playlist_id = ?
+    GROUP BY ps.playlist_id
+) cnt
 ON p.id = cnt.playlist_id
 WHERE p.id = ?
 `
@@ -108,20 +148,21 @@ type GetPlaylistByIDParams struct {
 }
 
 type GetPlaylistByIDRow struct {
-	ID          int64
-	Type        string
-	Name        string
-	Description string
-	CoverPath   string
-	CoverUrl    string
-	Labels      string
-	Position    int64
-	SortBy      string
-	SortOrder   string
-	PinnedAt    sql.NullTime
-	CreatedAt   time.Time
-	UpdatedAt   time.Time
-	SongCount   int64
+	ID            int64
+	Type          string
+	Name          string
+	Description   string
+	CoverPath     string
+	CoverUrl      string
+	Labels        string
+	Position      int64
+	SortBy        string
+	SortOrder     string
+	PinnedAt      sql.NullTime
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+	SongCount     int64
+	TotalDuration float64
 }
 
 func (q *Queries) GetPlaylistByID(ctx context.Context, arg GetPlaylistByIDParams) (GetPlaylistByIDRow, error) {
@@ -142,7 +183,24 @@ func (q *Queries) GetPlaylistByID(ctx context.Context, arg GetPlaylistByIDParams
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.SongCount,
+		&i.TotalDuration,
 	)
+	return i, err
+}
+
+const getPlaylistCreateRequest = `-- name: GetPlaylistCreateRequest :one
+SELECT request_hash, playlist_id FROM playlist_create_requests WHERE request_id = ?
+`
+
+type GetPlaylistCreateRequestRow struct {
+	RequestHash string
+	PlaylistID  sql.NullInt64
+}
+
+func (q *Queries) GetPlaylistCreateRequest(ctx context.Context, requestID string) (GetPlaylistCreateRequestRow, error) {
+	row := q.db.QueryRowContext(ctx, getPlaylistCreateRequest, requestID)
+	var i GetPlaylistCreateRequestRow
+	err := row.Scan(&i.RequestHash, &i.PlaylistID)
 	return i, err
 }
 

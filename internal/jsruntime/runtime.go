@@ -220,10 +220,15 @@ type JSEnv struct {
 	// 用 atomic 是因为 fetch 在后台 goroutine 里读它，而 SetAllowInsecureTLS 在
 	// 加载流程的 goroutine 里写。
 	allowInsecureTLS atomic.Bool
+	network          *PluginNetwork
 	// wsConns 管理该 env 下的所有 WebSocket 连接（connId → *wsConn）
 	wsConns sync.Map
 	// wsConnSeq WebSocket 连接 ID 递增序号
 	wsConnSeq atomic.Uint64
+	// destroyCh 是单环境关闭信号：热重载/卸载单个插件时让该环境的
+	// ExecuteJSAndWaitEvents 轮询尽快释放 env.mu，不能关闭全局 shutdownCh。
+	destroyCh   chan struct{}
+	destroyOnce sync.Once
 }
 
 // JSEventResult 封装收集到的 JS 事件
@@ -261,6 +266,7 @@ type JSEnvManager struct {
 	pluginEnvs   map[int64]map[string]bool // plugin_id -> set of env_ids
 	shutdownCh   chan struct{}             // 关闭信号：让 ExecuteJSAndWaitEvents 等阻塞操作提前返回
 	shutdownOnce sync.Once
+	network      PluginNetwork
 }
 
 // NewJSEnvManager 创建 JS 运行时管理器（进程内，无需外部二进制）
@@ -272,6 +278,13 @@ func NewJSEnvManager() *JSEnvManager {
 	}
 	slog.Info("JSEnvManager 已启动（进程内 quickjs）")
 	return mgr
+}
+
+func (m *JSEnvManager) PluginNetwork() *PluginNetwork {
+	if m == nil {
+		return nil
+	}
+	return &m.network
 }
 
 // SignalShutdown 通知所有正在阻塞的 JS 操作尽快退出。
@@ -312,6 +325,8 @@ func (m *JSEnvManager) CreateEnv(envID, initCode string, pluginID int64) error {
 		asyncResults: make(chan asyncResult, 256),
 		asyncSignal:  make(chan struct{}, 1),
 		hostEvents:   make(chan hostEvent, 512),
+		destroyCh:    make(chan struct{}),
+		network:      &m.network,
 	}
 
 	// 注册 Go 桥接函数
@@ -373,6 +388,8 @@ func (m *JSEnvManager) CreateEnvWithBytecode(envID, bootstrapCode string, byteco
 		asyncResults: make(chan asyncResult, 256),
 		asyncSignal:  make(chan struct{}, 1),
 		hostEvents:   make(chan hostEvent, 512),
+		destroyCh:    make(chan struct{}),
+		network:      &m.network,
 		// 字节码模式无源码可编译，sourceCode 留空
 	}
 
@@ -486,6 +503,10 @@ func (m *JSEnvManager) executeInEnv(ctx context.Context, envID string, timeoutMs
 	}
 
 	env.mu.Lock()
+	if env.vm == nil {
+		env.mu.Unlock()
+		return nil, fmt.Errorf("env %s destroyed", envID)
+	}
 	vm := env.vm
 	vm.SetEvalTimeout(timeout)
 	slog.Debug("ExecuteJS: eval start", "envID", envID)
@@ -571,6 +592,8 @@ func (m *JSEnvManager) executeInEnv(ctx context.Context, envID string, timeoutMs
 		tickTimeout := min(50*time.Millisecond, remaining)
 
 		select {
+		case <-env.destroyCh:
+			return &ExecuteResult{}, fmt.Errorf("env %s destroyed", envID)
 		case <-m.shutdownCh:
 			// shutdown 路径：上层会强制 Close，本协程不再回到持锁阶段。
 			env.mu.Lock()
@@ -798,6 +821,10 @@ func (m *JSEnvManager) ExecuteJSAndWaitEvents(ctx context.Context, envID, code s
 	}
 
 	env.mu.Lock()
+	if env.vm == nil {
+		env.mu.Unlock()
+		return nil, fmt.Errorf("env %s destroyed", envID)
+	}
 
 	timeout := defaultJSTimeout
 	if timeoutMs > 0 {
@@ -862,6 +889,9 @@ func (m *JSEnvManager) ExecuteJSAndWaitEvents(ctx context.Context, envID, code s
 		case <-m.shutdownCh:
 			slog.Info("ExecuteJSAndWaitEvents: 收到关闭信号，提前返回", "envID", envID)
 			return execResult, fmt.Errorf("jsenv manager shutting down")
+		case <-env.destroyCh:
+			slog.Info("ExecuteJSAndWaitEvents: 环境已销毁，提前返回", "envID", envID)
+			return execResult, fmt.Errorf("env %s destroyed", envID)
 		case <-ctx.Done():
 			slog.Info("ExecuteJSAndWaitEvents: ctx canceled", "envID", envID, "err", ctx.Err())
 			return execResult, ctx.Err()
@@ -897,6 +927,9 @@ func (m *JSEnvManager) ExecuteJSAndWaitEvents(ctx context.Context, envID, code s
 		case <-m.shutdownCh:
 			slog.Info("ExecuteJSAndWaitEvents: 收到关闭信号，提前返回", "envID", envID)
 			return execResult, fmt.Errorf("jsenv manager shutting down")
+		case <-env.destroyCh:
+			slog.Info("ExecuteJSAndWaitEvents: 环境已销毁，提前返回", "envID", envID)
+			return execResult, fmt.Errorf("env %s destroyed", envID)
 		case <-ctx.Done():
 			slog.Info("ExecuteJSAndWaitEvents: ctx canceled", "envID", envID, "err", ctx.Err())
 			return execResult, ctx.Err()
@@ -911,34 +944,45 @@ func (m *JSEnvManager) ExecuteJSAndWaitEvents(ctx context.Context, envID, code s
 // DestroyEnv 销毁指定的 JS 运行时环境
 func (m *JSEnvManager) DestroyEnv(envID string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-
 	env, exists := m.envs[envID]
 	if !exists {
+		m.mu.Unlock()
 		return fmt.Errorf("env %s not found", envID)
 	}
-
-	// 关闭该 env 下的所有 WebSocket 连接
-	env.wsConns.Range(func(key, value any) bool {
-		wsc := value.(*wsConn)
-		if wsc.closed.CompareAndSwap(false, true) {
-			wsc.mu.Lock()
-			_ = wsc.conn.Close()
-			wsc.mu.Unlock()
+	env.destroyOnce.Do(func() {
+		if env.destroyCh != nil {
+			close(env.destroyCh)
 		}
-		env.wsConns.Delete(key)
-		return true
 	})
+	m.mu.Unlock()
 
-	// 关闭 VM
+	// Keep the ID registered until the VM is closed. Waiting here must not hold the
+	// manager lock: in-flight callbacks and other plugins still need the registry.
 	env.mu.Lock()
-	if err := env.vm.Close(); err != nil {
-		slog.Warn("关闭 JS VM 失败", "envID", envID, "error", err)
+	if env.vm != nil {
+		env.wsConns.Range(func(key, value any) bool {
+			wsc := value.(*wsConn)
+			if wsc.closed.CompareAndSwap(false, true) {
+				wsc.mu.Lock()
+				_ = wsc.conn.Close()
+				wsc.mu.Unlock()
+			}
+			env.wsConns.Delete(key)
+			return true
+		})
+		if err := env.vm.Close(); err != nil {
+			slog.Warn("关闭 JS VM 失败", "envID", envID, "error", err)
+		}
+		env.vm = nil
 	}
-	env.vm = nil // 标记为已销毁，防止其他 goroutine 继续使用
 	env.mu.Unlock()
 
 	// 清理归属记录
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.envs[envID] != env {
+		return nil
+	}
 	delete(m.envs, envID)
 	if envSet, ok := m.pluginEnvs[env.pluginID]; ok {
 		delete(envSet, envID)
@@ -984,6 +1028,10 @@ func (m *JSEnvManager) Close() error {
 	// 先广播关闭信号，让 ExecuteJSAndWaitEvents 等 polling 操作尽快释放 env 锁，
 	// 否则下面的 env.mu.Lock 会无限期阻塞。
 	m.SignalShutdown()
+	if policy := m.network.currentPolicy(); policy != nil {
+		policy.verified.CloseIdleConnections()
+		policy.insecure.CloseIdleConnections()
+	}
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -999,9 +1047,12 @@ func (m *JSEnvManager) Close() error {
 			slog.Warn("关闭 JSEnvManager: env 锁等待超时，跳过 VM 关闭", "envID", envID)
 			continue
 		}
-		if err := env.vm.Close(); err != nil {
-			slog.Warn("关闭 JS VM 失败", "envID", envID, "error", err)
-			lastErr = err
+		if env.vm != nil {
+			if err := env.vm.Close(); err != nil {
+				slog.Warn("关闭 JS VM 失败", "envID", envID, "error", err)
+				lastErr = err
+			}
+			env.vm = nil
 		}
 		env.mu.Unlock()
 	}
@@ -1120,6 +1171,9 @@ func (m *JSEnvManager) HealthProbe(envID string) ProbeStatus {
 		return ProbeStatusBusy
 	}
 	defer env.mu.Unlock()
+	if env.vm == nil {
+		return ProbeStatusMissing
+	}
 
 	// 设置一个很短的 eval 超时，VM 真死的话 1ms 都跑不出来；
 	// 默认的 30s 超时会让 health probe 在罕见死循环场景下被卡住。
@@ -1168,6 +1222,9 @@ func (m *JSEnvManager) CompileToBytecode(envID string) ([]byte, error) {
 
 	env.mu.Lock()
 	defer env.mu.Unlock()
+	if env.vm == nil {
+		return nil, fmt.Errorf("env %s destroyed", envID)
+	}
 
 	if env.sourceCode == "" {
 		return nil, fmt.Errorf("env %q has no source code to compile", envID)
@@ -1296,6 +1353,11 @@ func (m *JSEnvManager) getEnv(envID string) (*JSEnv, error) {
 	if !exists {
 		return nil, fmt.Errorf("env %s not found", envID)
 	}
+	select {
+	case <-env.destroyCh:
+		return nil, fmt.Errorf("env %s is closing", envID)
+	default:
+	}
 	return env, nil
 }
 
@@ -1355,6 +1417,9 @@ func (m *JSEnvManager) ProcessTimers(envID string) bool {
 		return false
 	}
 	defer env.mu.Unlock()
+	if env.vm == nil {
+		return false
+	}
 
 	vm := env.vm
 	vm.SetEvalTimeout(defaultJSTimeout)
@@ -1413,6 +1478,9 @@ func (m *JSEnvManager) GetNextTimerDeadline(envID string) time.Time {
 		return time.Now()
 	}
 	defer env.mu.Unlock()
+	if env.vm == nil {
+		return time.Time{}
+	}
 
 	val, err := env.vm.EvalValue(
 		"typeof __getNextTimerDeadline === 'function' ? __getNextTimerDeadline() : 0",
@@ -1596,7 +1664,7 @@ func registerBridgeFunctions(vm *quickjs.VM, env *JSEnv) error {
 		env.asyncInflight.Add(1)
 		go func() {
 			defer env.asyncInflight.Add(-1)
-			payload := doHTTPRequest(url, method, headersJSON, bodyHex, env.allowInsecureTLS.Load())
+			payload := doHTTPRequest(env.network, url, method, headersJSON, bodyHex, env.allowInsecureTLS.Load())
 			result := asyncResult{
 				ID:   id,
 				Type: "fetch",
@@ -2058,7 +2126,7 @@ func redactHeadersForLog(h map[string]string) map[string]string {
 	return out
 }
 
-func startHTTPRequest(parent context.Context, url, method, headersJSON, bodyHex string, allowInsecure bool) (*http.Response, context.CancelFunc, error) {
+func startHTTPRequest(parent context.Context, network *PluginNetwork, url, method, headersJSON, bodyHex string, allowInsecure bool) (*http.Response, context.CancelFunc, error) {
 	slog.Debug("doHTTPRequest", "url", url, "method", method, "headers", logging.Redact(headersJSON))
 
 	// 解析并设置请求头
@@ -2161,7 +2229,7 @@ func startHTTPRequest(parent context.Context, url, method, headersJSON, bodyHex 
 		client = insecureHTTPClient
 	}
 
-	resp, err := client.Do(req)
+	resp, err := network.doHTTP(client, req, insecure)
 	if err != nil {
 		cancel()
 		return nil, nil, err
@@ -2169,8 +2237,8 @@ func startHTTPRequest(parent context.Context, url, method, headersJSON, bodyHex 
 	return resp, cancel, nil
 }
 
-func doHTTPRequest(url, method, headersJSON, bodyHex string, allowInsecure bool) string {
-	resp, cancel, err := startHTTPRequest(context.Background(), url, method, headersJSON, bodyHex, allowInsecure)
+func doHTTPRequest(network *PluginNetwork, url, method, headersJSON, bodyHex string, allowInsecure bool) string {
+	resp, cancel, err := startHTTPRequest(context.Background(), network, url, method, headersJSON, bodyHex, allowInsecure)
 	if err != nil {
 		return marshalFetchError(err.Error())
 	}

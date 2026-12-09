@@ -19,6 +19,11 @@ type contextKey string
 
 const credentialTypeKey contextKey = "credential_type"
 
+// IsPluginCredential reports whether AuthMiddleware authenticated a plugin token.
+func IsPluginCredential(ctx context.Context) bool {
+	return ctx.Value(credentialTypeKey) == "plugin"
+}
+
 // RequireLoginSession 限制凭证管理仅由正常登录的访问令牌操作。
 func RequireLoginSession(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -26,6 +31,25 @@ func RequireLoginSession(next http.Handler) http.Handler {
 			respondAuthError(w, http.StatusForbidden, "请通过账号登录后管理 Token", nil)
 			return
 		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// RequireMediaPlayerToken restricts the device API to Bearer credentials
+// and excludes refresh and plugin runtime tokens.
+func RequireMediaPlayerToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok || token == "" {
+			respondAuthError(w, http.StatusUnauthorized, "需要 Bearer Token", nil)
+			return
+		}
+		kind := r.Context().Value(credentialTypeKey)
+		if kind != "access" && kind != "personal" {
+			respondAuthError(w, http.StatusForbidden, "需要登录访问 Token 或永久访问 Token", nil)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
 }

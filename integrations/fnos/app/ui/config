@@ -1,0 +1,13 @@
+{
+  ".url": {
+    "songloft-native.Application": {
+      "title": "Songloft",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "${wizard_port}",
+      "url": "/fnos/",
+      "allUsers": false
+    }
+  }
+}

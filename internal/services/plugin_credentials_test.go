@@ -14,7 +14,7 @@ import (
 func newTestAuthService(t *testing.T, env *authTestEnv) *AuthService {
 	t.Helper()
 	env.seedJWTSecret(t, "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
-	svc, err := NewAuthService(env.configs, env.tokens, "admin", "password")
+	svc, err := NewAuthService(env.db, "admin", "password")
 	if err != nil {
 		t.Fatalf("NewAuthService: %v", err)
 	}
@@ -106,7 +106,7 @@ func TestPluginCredentialRestartInvalidatesOldTokens(t *testing.T) {
 		t.Fatalf("pre-restart validate: %v", err)
 	}
 
-	second, err := NewAuthService(env.configs, env.tokens, "admin", "password")
+	second, err := NewAuthService(env.db, "admin", "password")
 	if err != nil {
 		t.Fatalf("second NewAuthService: %v", err)
 	}

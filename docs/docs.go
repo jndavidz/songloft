@@ -82,7 +82,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "用户登出，撤销当前访问令牌。仅正常登录的 Access Token 可调用，插件、永久令牌和 Refresh Token 返回 403。",
+                "description": "通过 Authorization Bearer 请求头撤销当前会话的活跃令牌。使用旧式会话 ID 时，仅撤销当前访问令牌和能够配对的刷新令牌。缺少 Bearer 请求头返回 401。仅正常登录的 Access Token 可调用，插件、永久令牌和 Refresh Token 返回 403。",
                 "consumes": [
                     "application/json"
                 ],
@@ -340,7 +340,7 @@ const docTemplate = `{
                         }
                     },
                     "500": {
-                        "description": "服务器错误",
+                        "description": "暂时无法刷新令牌，可重试",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
                         }
@@ -355,7 +355,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "获取当前用户的所有活跃令牌列表，仅正常登录的 Access Token 可调用；插件、永久令牌和 Refresh Token 返回 403。",
+                "description": "列出活跃令牌，total 为符合类型筛选的活跃令牌总数。仅正常登录的 Access Token 可调用，插件、永久令牌和 Refresh Token 返回 403。",
                 "consumes": [
                     "application/json"
                 ],
@@ -982,6 +982,46 @@ const docTemplate = `{
                             "additionalProperties": {
                                 "type": "string"
                             }
+                        }
+                    }
+                }
+            }
+        },
+        "/fnos/": {
+            "get": {
+                "description": "仅飞牛原生包启用。路径在服务根目录，音乐目录可读时转到内嵌播放器，否则转到曲库设置。",
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "打开飞牛原生应用",
+                "responses": {
+                    "302": {
+                        "description": "播放器或曲库设置地址",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/fnos/setup": {
+            "get": {
+                "description": "仅飞牛原生包启用。路径在服务根目录。目录和设置请求仍需登录。",
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "打开飞牛曲库设置页面",
+                "responses": {
+                    "200": {
+                        "description": "曲库设置页面",
+                        "schema": {
+                            "type": "string"
                         }
                     }
                 }
@@ -1797,7 +1837,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "拉取订阅源（含递归 includes），去重合并后返回分页的可用插件列表。每个插件标注是否已安装及是否有更新。默认拉取单个 registry_url，可选传入 token 字段访问需要认证的私有源（如 GitHub 私有仓库 PAT）。当 all_sources=true 时忽略 registry_url/token，改为聚合已保存的所有启用订阅源（各源用自身存储的 token）。\n去重键为 entry_path + identity（identity = 规范化 author，author 为空时用 updateUrl 的 GitHub owner/repo 兜底）：entry_path 相同但作者不同的插件会各自成行，同一插件被多个源收录时仍只显示一条（保留高版本）。\n若某条目的 entry_path 已被本地一个**不同作者**的插件占用，返回 installed=false、conflict=true，并在 conflict_with 中描述占用者；此时安装该插件需要用户确认覆盖。\n拉取结果在服务端缓存 5 分钟：分页与搜索都在缓存的完整列表上做切片/过滤，不会重复拉取远端。传 force=true 绕过缓存强制重拉（供「刷新」按钮使用，翻页与搜索不要传）。安装状态（installed/has_update/conflict）不受缓存影响，每次请求都从数据库实时计算。\nFlutter/Lynx 商店通常由客户端逐个拉取清单并渐进展示；此接口保留为 Web 跨域或网络失败的兼容回退。携带源 Token 的远端请求绕过 GitHub 加速代理，此接口不会读取共享的 GitHub 发现 Token。",
+                "description": "拉取订阅源（含递归 includes），去重合并后返回分页的可用插件列表。每个插件标注是否已安装及是否有更新。默认拉取单个 registry_url，可选传入 token 字段访问需要认证的私有源（如 GitHub 私有仓库 PAT）。当 all_sources=true 时忽略 registry_url/token，改为聚合已保存的所有启用订阅源（各源用自身存储的 token）。\n去重键为 entry_path + identity（identity = 规范化 author，author 为空时用 updateUrl 的 GitHub owner/repo 兜底）：entry_path 相同但作者不同的插件会各自成行，同一插件被多个源收录时仍只显示一条（保留高版本）。\n若某条目的 entry_path 已被本地一个**不同作者**的插件占用，返回 installed=false、conflict=true，并在 conflict_with 中描述占用者；此时安装该插件需要用户确认覆盖。\n拉取结果在服务端缓存 5 分钟：分页与搜索都在缓存的完整列表上做切片/过滤，不会重复拉取远端。传 force=true 绕过缓存强制重拉（供「刷新」按钮使用，翻页与搜索不要传）。安装状态（installed/has_update/conflict）不受缓存影响，每次请求都从数据库实时计算。\ngithub_proxy 省略或为 null 时使用 /settings/github-proxy 的保存值。显式传空字符串则直连 GitHub，传非空字符串则使用本次指定的代理。\nFlutter/Lynx 商店通常由客户端逐个拉取清单并渐进展示；此接口保留为 Web 跨域或网络失败的兼容回退。携带源 Token 的远端请求绕过 GitHub 加速代理，此接口不会读取共享的 GitHub 发现 Token。",
                 "consumes": [
                     "application/json"
                 ],
@@ -3072,6 +3112,417 @@ const docTemplate = `{
                 }
             }
         },
+        "/media-player-client/command-claim": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "仅登录会话可用。客户端执行已下发的动作前验证命令、期限和当前设备租约。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "验证 Lynx 媒体命令",
+                "parameters": [
+                    {
+                        "description": "租约和命令 ID",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.CommandClaim"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "命令剩余有效期（毫秒）",
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.CommandPermit"
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "租约或命令已失效",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/media-player-client/exchange": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "仅登录会话可用。续租、上报完整状态、确认上一条命令，并等待下一条命令，最多等待 15 秒。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "同步 Lynx 播放状态和远程命令",
+                "parameters": [
+                    {
+                        "description": "状态、租约和可选命令确认",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.Exchange"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "下一条命令或空响应",
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.ExchangeResult"
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "租约失效或请求已过期",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/media-player-client/keys": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "仅登录会话可用。生成客户端可保存的设备密钥和当前进程的所有者密钥。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "生成 Lynx 设备凭证",
+                "responses": {
+                    "200": {
+                        "description": "客户端凭证",
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.ClientKeys"
+                        }
+                    }
+                }
+            }
+        },
+        "/media-player-client/registration": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "仅登录会话可用。为已启用远程控制的客户端建立或恢复设备租约。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "注册 Lynx 媒体播放器",
+                "parameters": [
+                    {
+                        "description": "客户端注册",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.Registration"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "设备及其租约",
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.RegistrationResult"
+                        }
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "设备由另一个客户端会话持有",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "仅登录会话可用。关闭客户端远程控制时移除设备。传入 lease 时仅释放匹配的租约。移除设备时传入本地开关的递增 revision。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "注销 Lynx 媒体播放器",
+                "parameters": [
+                    {
+                        "description": "客户端注册密钥与租约或版本",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.Unregistration"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "设备已注销"
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/media-players": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "列出已注册的媒体设备、播放状态和支持的控制动作。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "获取媒体设备快照",
+                "responses": {
+                    "200": {
+                        "description": "媒体设备快照",
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.Snapshot"
+                        }
+                    }
+                }
+            }
+        },
+        "/media-players/events": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "SSE 首帧及每次实质变化发送 snapshot 事件，data 为完整设备快照。断线后重连即可恢复。",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "订阅媒体设备状态",
+                "responses": {
+                    "200": {
+                        "description": "SSE 事件流",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/media-players/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "读取按稳定 ID 标识的播放器和最近状态。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "查询单个媒体设备",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "媒体设备 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "媒体设备状态",
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.Device"
+                        }
+                    },
+                    "404": {
+                        "description": "设备不存在",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/media-players/{id}/actions": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "设备受理后返回 204。play 恢复现有播放，set_volume 使用 0 至 1 的值。通过设备状态确认实际结果。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统管理"
+                ],
+                "summary": "控制媒体设备",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "媒体设备 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "播放动作",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/mediaplayer.Action"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "设备已受理"
+                    },
+                    "400": {
+                        "description": "参数无效",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "设备不存在",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "动作与设备能力或状态冲突",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "设备暂时不可用",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/play-history": {
             "get": {
                 "security": [
@@ -3468,7 +3919,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "创建一个新的歌单。cover_url 不得指向本服务的歌曲或歌单封面接口。",
+                "description": "创建歌单。cover_url 不得指向本服务的歌曲或歌单封面接口。可选 request_id 由 1 至 100 个字母、数字、下划线或连字符组成。用相同 ID 和创建参数重试会返回已创建的歌单。ID 用于其他参数、原歌单已删除或存在同名歌单时返回 409。",
                 "consumes": [
                     "application/json"
                 ],
@@ -3481,12 +3932,12 @@ const docTemplate = `{
                 "summary": "创建歌单",
                 "parameters": [
                     {
-                        "description": "歌单信息",
+                        "description": "歌单信息和可选的创建请求标识",
                         "name": "request",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/models.Playlist"
+                            "$ref": "#/definitions/handlers.createPlaylistRequest"
                         }
                     }
                 ],
@@ -3499,6 +3950,15 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "请求数据错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "歌单名称或创建请求标识冲突",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -3582,7 +4042,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "导出所有歌单、曲目关联和共享标签为 v2 JSON 文件；标签引用使用备份内 ID。响应头携带 Content-Disposition 直接触发浏览器下载。",
+                "description": "导出所有歌单、曲目关联和共享标签为 v2 JSON 文件。标签引用使用备份内 ID。当前曲库内的独立本地曲目附带 relative_path。响应头携带 Content-Disposition 触发下载。",
                 "produces": [
                     "application/json"
                 ],
@@ -3595,6 +4055,15 @@ const docTemplate = `{
                         "description": "歌单备份 JSON 文件",
                         "schema": {
                             "type": "file"
+                        }
+                    },
+                    "413": {
+                        "description": "备份超过配置的 JSON 字节上限（默认 256 MiB）",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
                         }
                     },
                     "500": {
@@ -3667,7 +4136,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "从 multipart/form-data 上传的 v1/v2 JSON 备份还原歌单。已有歌单按名称合并、曲目按内容匹配去重；v2 标签按名称匹配并重映射 ID，保留已有绑定与系统标记。",
+                "description": "从 multipart/form-data 上传的 v1/v2 JSON 备份还原歌单。已有歌单按名称合并。本地曲目优先按原路径匹配。路径变化时，根据备份记录的完整曲库相对路径或明确提供的旧根目录定位唯一曲目，并核对文件大小与时长。未能匹配的本地曲目及已在歌单中的重复曲目计入 songs_skipped。v2 标签按名称匹配并重映射 ID，保留已有绑定与系统标记。",
                 "consumes": [
                     "multipart/form-data"
                 ],
@@ -3685,17 +4154,32 @@ const docTemplate = `{
                         "name": "file",
                         "in": "formData",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "旧曲库根目录，沿用备份中 file_path 的路径写法。用于从原路径提取相对路径，并覆盖备份记录的相对路径",
+                        "name": "source_music_path",
+                        "in": "query"
                     }
                 ],
                 "responses": {
                     "200": {
-                        "description": "导入结果（新建/合并歌单数、新建/匹配曲目数）",
+                        "description": "导入结果（新建/合并歌单数、新建/匹配/跳过曲目数）",
                         "schema": {
                             "$ref": "#/definitions/models.ImportResult"
                         }
                     },
                     "400": {
                         "description": "请求格式错误或文件无效",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "413": {
+                        "description": "备份或上传请求超过配置上限",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -3791,7 +4275,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "根据歌单ID获取详细信息",
+                "description": "根据歌单ID获取详细信息。total_duration 是整份歌单内已知曲目时长之和（秒），无已知时长时省略该字段。",
                 "consumes": [
                     "application/json"
                 ],
@@ -6285,6 +6769,40 @@ const docTemplate = `{
                 }
             }
         },
+        "/settings/fnos-library": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "仅飞牛原生包启用。返回管理员通过飞牛授权给应用的目录，要求正常登录会话。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "扫描管理"
+                ],
+                "summary": "获取飞牛已授权的音乐目录",
+                "responses": {
+                    "200": {
+                        "description": "已授权目录",
+                        "schema": {
+                            "$ref": "#/definitions/app.fnosLibraryResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "飞牛授权服务暂不可用",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/settings/github-discovery-token": {
             "get": {
                 "security": [
@@ -6384,7 +6902,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "获取检查更新 / 升级时使用的 GitHub 代理前缀（如 https://ghfast.top/）。前端会记住上次使用的代理并在检查更新时自动带上。未配置时返回空字符串（直连）。",
+                "description": "获取插件商店刷新、检查更新和升级使用的 GitHub 代理前缀（如 https://ghfast.top/）。未配置时返回空字符串（直连）。",
                 "produces": [
                     "application/json"
                 ],
@@ -6407,7 +6925,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "设置检查更新 / 升级使用的 GitHub 代理前缀（如 https://ghfast.top/）。设为空字符串则直连。仅持久化，不影响其它模块的全局 HTTP 代理。",
+                "description": "保存插件商店刷新、检查更新和升级使用的 GitHub 代理前缀（如 https://ghfast.top/）。设为空字符串则直连 GitHub。不影响全局 HTTP 代理。",
                 "consumes": [
                     "application/json"
                 ],
@@ -6800,7 +7318,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "写入 music_path 配置并触发 Scanner 重建 + 清理排除目录中的歌曲（与 admin /configs PUT 的副作用一致）。",
+                "description": "写入 music_path 配置并触发 Scanner 重建及清理。飞牛原生包要求已获授权且可读取的目录，并在开始扫描前完成切换。",
                 "consumes": [
                     "application/json"
                 ],
@@ -6831,6 +7349,15 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "请求格式错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "409": {
+                        "description": "飞牛原生包正在扫描曲库",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -6998,6 +7525,95 @@ const docTemplate = `{
                 }
             }
         },
+        "/settings/plugin-network-restriction": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "获取后端插件 TCP、fetch 和 httpStream 共用的出站限制开关，默认关闭。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "JS插件管理"
+                ],
+                "summary": "获取插件出站限制",
+                "responses": {
+                    "200": {
+                        "description": "当前开关",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.pluginNetworkRestrictionSetting"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "启用后，插件 TCP、fetch 和 httpStream 只有在命中私网代理白名单时才可访问私网等非公网地址。新连接和新请求即时生效，已有连接和请求可以继续。启用时拒绝无法确认目标地址的代理请求。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "JS插件管理"
+                ],
+                "summary": "更新插件出站限制",
+                "parameters": [
+                    {
+                        "description": "启用或关闭限制",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.pluginNetworkRestrictionRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "保存后的开关",
+                        "schema": {
+                            "$ref": "#/definitions/handlers.pluginNetworkRestrictionSetting"
+                        }
+                    },
+                    "400": {
+                        "description": "请求格式错误或缺少 enabled",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "插件凭证无权修改设置",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "保存配置失败",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/settings/plugin-order": {
             "get": {
                 "security": [
@@ -7153,7 +7769,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "获取「允许 /proxy 代理的私网地址」白名单。默认空数组：私网 / 回环 / 链路本地地址一律拒绝（SSRF 防护）。每条为单个 IP（如 192.168.1.100）或 CIDR 网段（如 192.168.1.0/24）。仅影响通用 /proxy 端点，不影响 HLS 反代。",
+                "description": "获取通用资源代理与插件出站限制共用的私网白名单。默认为空数组。每条为单个 IP 或 CIDR 网段。插件仅在启用出站限制时使用此名单。",
                 "produces": [
                     "application/json"
                 ],
@@ -7176,7 +7792,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "覆盖式更新私网代理白名单。每条须为单个 IP（IPv4/IPv6）或 CIDR 网段；空白条目自动忽略。任一条目非法返回 400。设置后，目标解析到的私网地址若被白名单覆盖，/proxy 即放行（用于「公网 Songloft 代理内网 WebDAV」等场景）。",
+                "description": "覆盖式更新私网代理白名单。每条须为单个 IP（IPv4/IPv6）或 CIDR 网段，空白条目自动忽略，非法条目返回 400。插件出站限制启用时，新连接和请求也使用更新后的名单。",
                 "consumes": [
                     "application/json"
                 ],
@@ -7207,6 +7823,15 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "请求格式错误或含非法条目",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "插件凭证无权修改白名单",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -7645,7 +8270,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "获取用户自定义的底部导航栏 Tab 配置。设置固定显示，首页（show_home）和曲库可关闭。首页默认显示，隐藏时客户端进入第一个可见标签。可选项（曲库 + 已启用插件 Tab）总数不超过 10 个。未配置时返回默认值（首页、曲库、设置）。移动端超过 5 个时自动折叠到「更多」菜单，桌面端侧边栏可全部展示。show_playlists 字段仅为兼容旧配置保留（歌单已并入曲库），不参与任何展示与计数。",
+                "description": "获取用户自定义的导航配置。navigation_order 依次列出 home、library 或 plugin:\u003centry_path\u003e，也保留隐藏的内置项与停用插件的位置。启动进入第一个可见且可用的标签，设置固定在末尾。可选项（曲库 + 已启用插件 Tab）总数不超过 10 个。缺少排序时沿用首页、曲库、现有插件顺序。移动端超过 5 个时折叠进「更多」。show_playlists 仅为旧版兼容保留。",
                 "produces": [
                     "application/json"
                 ],
@@ -7668,7 +8293,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "保存用户自定义的底部导航栏 Tab 配置。设置固定显示，首页可通过 show_home 关闭，缺省时保留当前首页设置。可选项为曲库和已启用（active）插件 Tab，总数不超过 10 个。插件已不存在的孤儿条目会在保存时被静默清理（保存即自愈）；禁用插件的条目保留但不占名额，重新启用后自动恢复。每个插件 Tab 的 entry_path 和 name 不能为空，且不能重复。show_playlists 字段仅为兼容旧配置保留（歌单已并入曲库），不参与任何展示与计数。移动端超过 5 个时自动折叠到「更多」菜单。",
+                "description": "保存用户自定义的导航配置。navigation_order 支持 home、library、plugin:\u003centry_path\u003e，自动去重、清理未知项并补齐缺失项。旧客户端省略排序时保留内置项的相对位置，并采用提交的插件顺序。show_home 缺省时保留当前值。可选项（曲库 + 已启用插件 Tab）总数不超过 10 个。已卸载插件条目自动清理，停用插件保留且不占名额。每个插件 Tab 的 entry_path 和 name 不能为空，entry_path 不能重复。show_playlists 仅为旧版兼容保留。",
                 "consumes": [
                     "application/json"
                 ],
@@ -8799,7 +9424,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "按 ID 列表批量设置电台播放模式。radio_mode 支持空字符串（自动）、hls、flv、audio_only。选择自动会尝试探测无已知后缀的源。is_video 省略时保留各电台原值，仅音频模式始终清除视频内容。不存在的 ID 静默跳过，非电台歌曲或无效模式会拒绝整批更新。",
+                "description": "按 ID 批量设置电台播放模式。radio_mode 支持空字符串（自动）、hls、flv、audio_only。选择自动时先探测无已知后缀的源，最多并发四条，每条最长五秒，失败时保留同一源上次的识别结果。探测后原子保存模式和结果。已有另一批正在探测时返回 503，所选电台在探测期间发生相关变更时返回 409。is_video 省略时保留原值，仅音频模式始终清除视频内容。初始不存在的 ID 静默跳过，非电台歌曲或无效模式会拒绝整批更新。",
                 "consumes": [
                     "application/json"
                 ],
@@ -8837,8 +9462,26 @@ const docTemplate = `{
                             }
                         }
                     },
+                    "409": {
+                        "description": "电台在探测期间发生变更",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
                     "500": {
                         "description": "更新失败",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "503": {
+                        "description": "另一批电台正在探测，可稍后重试",
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
@@ -9364,7 +10007,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "批量移动/重命名本地歌曲文件到指定目录结构。target_path 为相对于 music_path 的路径（含目录和文件名），扩展名必须与原文件一致。CUE 拆分歌曲会被跳过（status=skip）；目标文件已存在时拒绝覆盖（status=error）。music_path 由服务端自取。",
+                "description": "批量移动或重命名本地歌曲文件。target_path 必须相对于服务端配置的 music_path，包含目录和文件名，且扩展名须与原文件一致。预览确认后沿用预览请求中的 target_path。若 music_path 为 /app/music，提交 Artist/Album/Track.flac，预览返回的 new_path 为 /app/music/Artist/Album/Track.flac。CUE 拆分歌曲会被跳过（status=skip），目标文件已存在时拒绝覆盖（status=error）。",
                 "consumes": [
                     "application/json"
                 ],
@@ -9418,7 +10061,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "dry-run 预览目录整理变更，返回每项 old_path→new_path 与状态（ok/conflict/skip/error），不移动任何文件、不改数据库。target_path 为相对 music_path 的路径。CUE 歌曲 skip；目标已存在或批内撞名 conflict。music_path 由服务端自取。",
+                "description": "预览目录整理变更，返回每项 old_path、new_path 和状态（ok/conflict/skip/error），不移动文件或修改数据库。target_path 必须相对于服务端配置的 music_path。返回的 new_path 已包含 music_path，确认后执行时沿用原请求中的 target_path。CUE 歌曲返回 skip，目标已存在或批内撞名返回 conflict。",
                 "consumes": [
                     "application/json"
                 ],
@@ -10925,7 +11568,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "number",
-                        "description": "从第 N 秒起播。面向不支持 HTTP Range seek 的推流客户端（如小爱音箱经 player_play_url 只会从头拉流）：服务端用 ffmpeg input seek 产出一条以第 N 秒为开头的 chunked MP3 流，因此响应无 Content-Length、不可 Range、Cache-Control 为 no-store；浏览器等支持 Range 的客户端请用 Range 而非此参数。仅本地歌曲与已缓存的网络歌曲有效（电台是直播、未缓存的网络歌曲会阻塞整首下载，均忽略）；media=video 与 HEAD 忽略；缺 ffmpeg / seek 越过时长时优雅降级为从头完整播放",
+                        "description": "从第 N 秒起播。面向不支持 HTTP Range seek 的推流客户端（如通过设备接口只会从头拉流的硬件播放器）：服务端用 ffmpeg input seek 产出一条以第 N 秒为开头的 chunked MP3 流，因此响应无 Content-Length、不可 Range、Cache-Control 为 no-store；浏览器等支持 Range 的客户端请用 Range 而非此参数。仅本地歌曲与已缓存的网络歌曲有效（电台是直播、未缓存的网络歌曲会阻塞整首下载，均忽略）；media=video 与 HEAD 忽略；缺 ffmpeg / seek 越过时长时优雅降级为从头完整播放",
                         "name": "seek",
                         "in": "query"
                     },
@@ -11039,6 +11682,12 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "音源档位 hint（musicdl native 拼写：128k/192k/320k）。播放链路的音质路由参数：客户端只对网络歌曲追加，服务端把它原样透传给音源插件 /api/music/url 请求体的 quality 字段（向源索取对应档位、不足由插件/上游降档），**不参与本服务转码判定**（转码请用 quality）；本地歌曲与电台不追加；非法值由插件侧防御归一为 320k。与 quality 互不干扰，可同时缺省",
+                        "name": "source_quality",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "抽取指定音频流播放（audio-relative 0-based，对应 ffmpeg -map 0:a:N）。用于 Web 端双音轨（原唱/伴奏 mka）切轨：后端抽出单条音轨，AAC 编码时无损 remux 成 m4a、否则转 mp3。缺省/负数=不抽轨；与 media=video 互斥",
                         "name": "track",
@@ -11076,7 +11725,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "number",
-                        "description": "从第 N 秒起播。面向不支持 HTTP Range seek 的推流客户端（如小爱音箱经 player_play_url 只会从头拉流）：服务端用 ffmpeg input seek 产出一条以第 N 秒为开头的 chunked MP3 流，因此响应无 Content-Length、不可 Range、Cache-Control 为 no-store；浏览器等支持 Range 的客户端请用 Range 而非此参数。仅本地歌曲与已缓存的网络歌曲有效（电台是直播、未缓存的网络歌曲会阻塞整首下载，均忽略）；media=video 与 HEAD 忽略；缺 ffmpeg / seek 越过时长时优雅降级为从头完整播放",
+                        "description": "从第 N 秒起播。面向不支持 HTTP Range seek 的推流客户端（如通过设备接口只会从头拉流的硬件播放器）：服务端用 ffmpeg input seek 产出一条以第 N 秒为开头的 chunked MP3 流，因此响应无 Content-Length、不可 Range、Cache-Control 为 no-store；浏览器等支持 Range 的客户端请用 Range 而非此参数。仅本地歌曲与已缓存的网络歌曲有效（电台是直播、未缓存的网络歌曲会阻塞整首下载，均忽略）；media=video 与 HEAD 忽略；缺 ffmpeg / seek 越过时长时优雅降级为从头完整播放",
                         "name": "seek",
                         "in": "query"
                     },
@@ -11233,7 +11882,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "number",
-                        "description": "从第 N 秒起播。面向不支持 HTTP Range seek 的推流客户端（如小爱音箱经 player_play_url 只会从头拉流）：服务端用 ffmpeg input seek 产出一条以第 N 秒为开头的 chunked MP3 流，因此响应无 Content-Length、不可 Range、Cache-Control 为 no-store；浏览器等支持 Range 的客户端请用 Range 而非此参数。仅本地歌曲与已缓存的网络歌曲有效（电台是直播、未缓存的网络歌曲会阻塞整首下载，均忽略）；media=video 与 HEAD 忽略；缺 ffmpeg / seek 越过时长时优雅降级为从头完整播放",
+                        "description": "从第 N 秒起播。面向不支持 HTTP Range seek 的推流客户端（如通过设备接口只会从头拉流的硬件播放器）：服务端用 ffmpeg input seek 产出一条以第 N 秒为开头的 chunked MP3 流，因此响应无 Content-Length、不可 Range、Cache-Control 为 no-store；浏览器等支持 Range 的客户端请用 Range 而非此参数。仅本地歌曲与已缓存的网络歌曲有效（电台是直播、未缓存的网络歌曲会阻塞整首下载，均忽略）；media=video 与 HEAD 忽略；缺 ffmpeg / seek 越过时长时优雅降级为从头完整播放",
                         "name": "seek",
                         "in": "query"
                     },
@@ -11347,6 +11996,12 @@ const docTemplate = `{
                         "in": "query"
                     },
                     {
+                        "type": "string",
+                        "description": "音源档位 hint（musicdl native 拼写：128k/192k/320k）。播放链路的音质路由参数：客户端只对网络歌曲追加，服务端把它原样透传给音源插件 /api/music/url 请求体的 quality 字段（向源索取对应档位、不足由插件/上游降档），**不参与本服务转码判定**（转码请用 quality）；本地歌曲与电台不追加；非法值由插件侧防御归一为 320k。与 quality 互不干扰，可同时缺省",
+                        "name": "source_quality",
+                        "in": "query"
+                    },
+                    {
                         "type": "integer",
                         "description": "抽取指定音频流播放（audio-relative 0-based，对应 ffmpeg -map 0:a:N）。用于 Web 端双音轨（原唱/伴奏 mka）切轨：后端抽出单条音轨，AAC 编码时无损 remux 成 m4a、否则转 mp3。缺省/负数=不抽轨；与 media=video 互斥",
                         "name": "track",
@@ -11384,7 +12039,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "number",
-                        "description": "从第 N 秒起播。面向不支持 HTTP Range seek 的推流客户端（如小爱音箱经 player_play_url 只会从头拉流）：服务端用 ffmpeg input seek 产出一条以第 N 秒为开头的 chunked MP3 流，因此响应无 Content-Length、不可 Range、Cache-Control 为 no-store；浏览器等支持 Range 的客户端请用 Range 而非此参数。仅本地歌曲与已缓存的网络歌曲有效（电台是直播、未缓存的网络歌曲会阻塞整首下载，均忽略）；media=video 与 HEAD 忽略；缺 ffmpeg / seek 越过时长时优雅降级为从头完整播放",
+                        "description": "从第 N 秒起播。面向不支持 HTTP Range seek 的推流客户端（如通过设备接口只会从头拉流的硬件播放器）：服务端用 ffmpeg input seek 产出一条以第 N 秒为开头的 chunked MP3 流，因此响应无 Content-Length、不可 Range、Cache-Control 为 no-store；浏览器等支持 Range 的客户端请用 Range 而非此参数。仅本地歌曲与已缓存的网络歌曲有效（电台是直播、未缓存的网络歌曲会阻塞整首下载，均忽略）；media=video 与 HEAD 忽略；缺 ffmpeg / seek 越过时长时优雅降级为从头完整播放",
                         "name": "seek",
                         "in": "query"
                     },
@@ -11463,7 +12118,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "客户端在歌曲开始播放、播放完成或被跳过时调用此端点，后端将事件广播给已订阅播放事件的 JS 插件（通过 songloft.events.onPlayEvent 注册）。source 参数标识调用来源，如 songloft-player（官方客户端）、miot（小爱音箱插件）等。type 参数标识事件类型：play（开始播放）、finish（播放完成）、skip（用户跳过）。\n副作用：当 type=play 且同时传入合法的 context_type + context_key 时，额外把该歌曲写入对应播放上下文的播放历史（见 GET /play-history），同一上下文内按歌曲去重、只保留最近 50 条。仅 type=play 会落库：finish 是同一首歌的重复信息，而 skip 上报的是上一首歌、此时上下文可能已切换，会记错归属。落库失败只记日志，不影响响应码。",
+                "description": "客户端在歌曲开始播放、播放完成或被跳过时调用此端点，后端将事件广播给已订阅播放事件的 JS 插件（通过 songloft.events.onPlayEvent 注册）。source 参数标识调用来源，如 songloft-player（官方客户端）、miot（智能音箱插件）等。type 参数标识事件类型：play（开始播放）、finish（播放完成）、skip（用户跳过）。\n副作用：当 type=play 且同时传入合法的 context_type + context_key 时，额外把该歌曲写入对应播放上下文的播放历史（见 GET /play-history），同一上下文内按歌曲去重、只保留最近 50 条。仅 type=play 会落库：finish 是同一首歌的重复信息，而 skip 上报的是上一首歌、此时上下文可能已切换，会记错归属。落库失败只记日志，不影响响应码。",
                 "produces": [
                     "application/json"
                 ],
@@ -12314,7 +12969,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "检查是否有可用的新版本",
+                "description": "检查后端当前通道是否有更新。省略 GitHub 代理时使用保存值，传空字符串时直连。非 Docker 环境也可检查。",
                 "consumes": [
                     "application/json"
                 ],
@@ -12325,18 +12980,20 @@ const docTemplate = `{
                     "系统升级"
                 ],
                 "summary": "检查更新",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "覆盖 GitHub 代理设置",
+                        "name": "github_proxy",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "成功返回更新检查结果",
                         "schema": {
                             "type": "object",
                             "additionalProperties": true
-                        }
-                    },
-                    "403": {
-                        "description": "非 Docker 环境不支持升级",
-                        "schema": {
-                            "$ref": "#/definitions/models.ErrorResponse"
                         }
                     },
                     "500": {
@@ -12423,7 +13080,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "开始升级到指定版本",
+                "description": "开始升级到指定版本。省略 github_proxy 时使用保存值，传空字符串时直连。",
                 "consumes": [
                     "application/json"
                 ],
@@ -12436,7 +13093,7 @@ const docTemplate = `{
                 "summary": "开始升级",
                 "parameters": [
                     {
-                        "description": "升级请求 {version_type: stable|dev}",
+                        "description": "升级请求，含 version_type（stable 或 dev）和可选 github_proxy",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -12575,7 +13232,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "获取正式版和测试版的版本信息",
+                "description": "获取正式版和测试版的版本信息。省略 GitHub 代理时使用保存值，传空字符串时直连。",
                 "consumes": [
                     "application/json"
                 ],
@@ -12586,6 +13243,14 @@ const docTemplate = `{
                     "系统升级"
                 ],
                 "summary": "获取可用版本信息",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "覆盖 GitHub 代理设置",
+                        "name": "github_proxy",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "成功返回版本信息",
@@ -12602,6 +13267,63 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "获取版本信息失败",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/upgrade/web-client": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "从固定的 Lynx 发布仓库读取指定通道的 version.json。使用已保存的 GitHub 代理，代理请求失败时重试直连。返回原始清单对象，含版本、通道、标签及资产列表。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "系统升级"
+                ],
+                "summary": "获取内嵌 Web 客户端发布清单",
+                "parameters": [
+                    {
+                        "enum": [
+                            "stable",
+                            "dev"
+                        ],
+                        "type": "string",
+                        "description": "客户端更新通道",
+                        "name": "channel",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Lynx 发布清单",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "无效的更新通道",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "发布清单不存在",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "502": {
+                        "description": "读取发布清单失败",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
                         }
@@ -12637,6 +13359,17 @@ const docTemplate = `{
         }
     },
     "definitions": {
+        "app.fnosLibraryResponse": {
+            "type": "object",
+            "properties": {
+                "paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "database.LibraryStats": {
             "type": "object",
             "properties": {
@@ -12841,6 +13574,94 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/services.AudioTrackInfo"
                     }
+                }
+            }
+        },
+        "handlers.createPlaylistRequest": {
+            "type": "object",
+            "properties": {
+                "cover_url": {
+                    "description": "封面图片 URL",
+                    "type": "string",
+                    "example": "https://example.com/playlist.jpg"
+                },
+                "created_at": {
+                    "description": "创建时间",
+                    "type": "string",
+                    "example": "2024-01-01T12:00:00Z"
+                },
+                "description": {
+                    "description": "歌单描述",
+                    "type": "string",
+                    "example": "收藏的经典歌曲"
+                },
+                "id": {
+                    "description": "歌单 ID",
+                    "type": "integer",
+                    "example": 1
+                },
+                "labels": {
+                    "description": "歌单标签，如 [\"built_in\"]",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "example": [
+                        "[\"built_in\"]"
+                    ]
+                },
+                "name": {
+                    "description": "歌单名称",
+                    "type": "string",
+                    "example": "我的最爱"
+                },
+                "pinned_at": {
+                    "description": "置顶时间，nil 表示未置顶；多个置顶歌单按此字段倒序排列",
+                    "type": "string",
+                    "example": "2024-01-01T12:00:00Z"
+                },
+                "remote_count": {
+                    "description": "歌单内网络歌曲（songs.type=remote）数量，\u003e0 即为「网络歌单」；仅列表接口填充，详情接口恒为 0",
+                    "type": "integer",
+                    "example": 3
+                },
+                "request_id": {
+                    "type": "string",
+                    "example": "queue-5b4b4fbc4187f0bf"
+                },
+                "song_count": {
+                    "description": "歌曲数量",
+                    "type": "integer",
+                    "example": 10
+                },
+                "sort_by": {
+                    "description": "视图排序字段：position/added_at/file_modified_at/title/artist/duration",
+                    "type": "string",
+                    "example": "position"
+                },
+                "sort_order": {
+                    "description": "视图排序方向：asc/desc",
+                    "type": "string",
+                    "example": "asc"
+                },
+                "total_duration": {
+                    "description": "详情接口中已知歌曲时长之和（秒）",
+                    "type": "number",
+                    "example": 240.5
+                },
+                "type": {
+                    "description": "歌单类型：normal/radio",
+                    "type": "string",
+                    "enum": [
+                        "normal",
+                        "radio"
+                    ],
+                    "example": "normal"
+                },
+                "updated_at": {
+                    "description": "最后更新时间",
+                    "type": "string",
+                    "example": "2024-01-01T12:00:00Z"
                 }
             }
         },
@@ -13102,6 +13923,25 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.pluginNetworkRestrictionRequest": {
+            "type": "object",
+            "required": [
+                "enabled"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "handlers.pluginNetworkRestrictionSetting": {
+            "type": "object",
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                }
+            }
+        },
         "handlers.pluginOrderSetting": {
             "type": "object",
             "properties": {
@@ -13240,7 +14080,9 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "github_proxy": {
-                    "type": "string"
+                    "description": "省略或 null 继承设置，空字符串直连 GitHub。",
+                    "type": "string",
+                    "x-nullable": true
                 },
                 "page": {
                     "type": "integer"
@@ -13387,6 +14229,12 @@ const docTemplate = `{
         "handlers.tabConfigSetting": {
             "type": "object",
             "properties": {
+                "navigation_order": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "plugin_tabs": {
                     "type": "array",
                     "items": {
@@ -13580,6 +14428,308 @@ const docTemplate = `{
                 },
                 "url": {
                     "type": "string"
+                }
+            }
+        },
+        "mediaplayer.Action": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "play",
+                        "pause",
+                        "stop",
+                        "next",
+                        "previous",
+                        "set_volume"
+                    ]
+                },
+                "volume": {
+                    "type": "number"
+                }
+            }
+        },
+        "mediaplayer.ClientKeys": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "owner": {
+                    "type": "string"
+                }
+            }
+        },
+        "mediaplayer.Command": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "play",
+                        "pause",
+                        "stop",
+                        "next",
+                        "previous",
+                        "set_volume"
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "volume": {
+                    "type": "number"
+                }
+            }
+        },
+        "mediaplayer.CommandClaim": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "lease": {
+                    "type": "string"
+                }
+            }
+        },
+        "mediaplayer.CommandPermit": {
+            "type": "object",
+            "properties": {
+                "remaining_ms": {
+                    "type": "integer"
+                }
+            }
+        },
+        "mediaplayer.CommandResult": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "result": {
+                    "type": "string",
+                    "enum": [
+                        "accepted",
+                        "conflict",
+                        "interaction_required",
+                        "unavailable"
+                    ]
+                }
+            }
+        },
+        "mediaplayer.Device": {
+            "type": "object",
+            "properties": {
+                "available": {
+                    "type": "boolean"
+                },
+                "capabilities": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "duration": {
+                    "type": "number"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "media": {
+                    "$ref": "#/definitions/mediaplayer.Media"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "platform": {
+                    "type": "string"
+                },
+                "playback_rate": {
+                    "type": "number"
+                },
+                "playback_state": {
+                    "type": "string",
+                    "enum": [
+                        "idle",
+                        "playing",
+                        "paused",
+                        "buffering"
+                    ]
+                },
+                "position": {
+                    "type": "number"
+                },
+                "position_updated_at": {
+                    "type": "string"
+                },
+                "type": {
+                    "type": "string",
+                    "enum": [
+                        "speaker",
+                        "group",
+                        "client"
+                    ]
+                },
+                "volume": {
+                    "type": "number"
+                }
+            }
+        },
+        "mediaplayer.Exchange": {
+            "type": "object",
+            "properties": {
+                "ack": {
+                    "$ref": "#/definitions/mediaplayer.CommandResult"
+                },
+                "key": {
+                    "type": "string"
+                },
+                "lease": {
+                    "type": "string"
+                },
+                "sequence": {
+                    "type": "integer"
+                },
+                "state": {
+                    "$ref": "#/definitions/mediaplayer.State"
+                }
+            }
+        },
+        "mediaplayer.ExchangeResult": {
+            "type": "object",
+            "properties": {
+                "command": {
+                    "$ref": "#/definitions/mediaplayer.Command"
+                }
+            }
+        },
+        "mediaplayer.Media": {
+            "type": "object",
+            "properties": {
+                "album": {
+                    "type": "string"
+                },
+                "artist": {
+                    "type": "string"
+                },
+                "cover_url": {
+                    "type": "string"
+                },
+                "title": {
+                    "type": "string"
+                }
+            }
+        },
+        "mediaplayer.Registration": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "owner": {
+                    "type": "string"
+                },
+                "platform": {
+                    "type": "string",
+                    "enum": [
+                        "web",
+                        "android",
+                        "ios",
+                        "harmony",
+                        "windows",
+                        "macos"
+                    ]
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "takeover": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "mediaplayer.RegistrationResult": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "lease": {
+                    "type": "string"
+                }
+            }
+        },
+        "mediaplayer.Snapshot": {
+            "type": "object",
+            "properties": {
+                "devices": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/mediaplayer.Device"
+                    }
+                }
+            }
+        },
+        "mediaplayer.State": {
+            "type": "object",
+            "properties": {
+                "available": {
+                    "type": "boolean"
+                },
+                "capabilities": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "duration": {
+                    "type": "number"
+                },
+                "media": {
+                    "$ref": "#/definitions/mediaplayer.Media"
+                },
+                "playback_rate": {
+                    "type": "number"
+                },
+                "playback_state": {
+                    "type": "string",
+                    "enum": [
+                        "idle",
+                        "playing",
+                        "paused",
+                        "buffering"
+                    ]
+                },
+                "position": {
+                    "type": "number"
+                },
+                "position_updated_at": {
+                    "type": "string"
+                },
+                "volume": {
+                    "type": "number"
+                }
+            }
+        },
+        "mediaplayer.Unregistration": {
+            "type": "object",
+            "properties": {
+                "key": {
+                    "type": "string"
+                },
+                "lease": {
+                    "type": "string"
+                },
+                "revision": {
+                    "type": "integer"
                 }
             }
         },
@@ -14081,6 +15231,11 @@ const docTemplate = `{
                     "description": "视图排序方向：asc/desc",
                     "type": "string",
                     "example": "asc"
+                },
+                "total_duration": {
+                    "description": "详情接口中已知歌曲时长之和（秒）",
+                    "type": "number",
+                    "example": 240.5
                 },
                 "type": {
                     "description": "歌单类型：normal/radio",
@@ -15177,7 +16332,7 @@ const docTemplate = `{
 
 // SwaggerInfo holds exported Swagger Info so clients can modify it
 var SwaggerInfo = &swag.Spec{
-	Version:          "2.13.13",
+	Version:          "2.13.15",
 	Host:             "localhost:58091",
 	BasePath:         "/api/v1",
 	Schemes:          []string{},

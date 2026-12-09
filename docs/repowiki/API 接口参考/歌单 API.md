@@ -51,9 +51,10 @@
 | `type` | string | 是 | 歌单类型：`normal` 或 `radio` |
 | `description` | string | 否 | 歌单描述 |
 | `cover_url` | string | 否 | 封面图片 URL |
+| `request_id` | string | 否 | 创建请求标识，由 1 至 100 个字母、数字、下划线或连字符组成 |
 
-- **201**: 返回 `Playlist` 对象
-- **400**: 请求数据错误 | **409**: 同名歌单已存在 | **500**: 创建失败
+- **201** 返回 `Playlist` 对象。响应丢失后，用相同的 `request_id` 和创建参数重试即可取回同一张歌单。
+- **400** 请求数据错误。**409** 同名歌单已存在、请求标识已用于其他创建参数，或该请求创建的歌单已删除。**500** 创建失败。
 
 ### GET /api/v1/playlists/{id}
 
@@ -253,13 +254,14 @@
     "name": "我的最爱", "type": "normal", "description": "收藏", "labels": [],
     "songs": [
       {"type":"local", "title":"夜曲", "artist":"周杰伦", "album":"十一月的萧邦",
-       "duration":253.5, "file_path":"/music/夜曲.mp3", "format":"mp3"}
+       "duration":253.5, "file_size":5043210, "file_path":"/music/夜曲.mp3", "relative_path":"夜曲.mp3", "format":"mp3"}
     ]
   }]
 }
 ```
 
-- **500**: 导出失败
+- **413** 导出超过配置的备份上限
+- **500** 导出失败
 
 v2 包含顶层 `tags` 定义与歌曲 / 歌单的 `tag_ids`，导入时按名称重映射引用。导入兼容 v1 / v2；此备份不导出续播位置。
 
@@ -267,11 +269,12 @@ v2 包含顶层 `tags` 定义与歌曲 / 歌单的 `tag_ids`，导入时按名�
 
 ### POST /api/v1/playlists/import
 
-从 JSON 备份文件还原歌单（multipart/form-data）。已存在的歌单按名称合并，曲目按内容匹配去重。
+从 JSON 备份文件还原歌单（multipart/form-data）。已存在的歌单按名称合并，本地曲目先按原路径匹配。迁移目录后，可按曲库完整相对路径匹配，并核对文件大小和时长，时长差须小于 1 秒。
 
 - **认证**: Bearer Token
 - **表单字段**: `file`（file，必填，JSON 备份文件）
-- **文件限制**: 最大 32MB
+- **查询参数** `source_music_path` 可填写旧曲库根目录，沿用备份中 `file_path` 的路径写法。它用于从 `file_path` 提取完整相对路径，并优先于备份中的 `relative_path`。旧备份跨目录恢复时需要这一参数。
+- **文件限制** 默认 256 MiB。设置后端环境变量 `SONGLOFT_PLAYLIST_BACKUP_MAX_MIB` 可调整导入和导出的共同上限。上传请求额外允许 1 MiB multipart 开销。
 - **200**:
 
 ```json
@@ -290,9 +293,11 @@ v2 包含顶层 `tags` 定义与歌曲 / 歌单的 `tag_ids`，导入时按名�
 | `playlists_merged` | 合并到已有歌单的数 |
 | `songs_created` | 新创建的歌曲数 |
 | `songs_matched` | 匹配到已有歌曲的数 |
-| `songs_skipped` | 跳过的歌曲数 |
+| `songs_skipped` | 未能匹配的本地曲目数，加上已在目标歌单中的重复曲目数 |
 
-- **400**: 格式错误/缺少文件/文件无效 | **500**: 导入失败
+- **400** 请求格式或备份文件无效
+- **413** 备份或上传请求超过配置上限
+- **500** 导入失败
 
 ## 当前源码补充接口
 

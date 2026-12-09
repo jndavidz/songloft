@@ -2,8 +2,11 @@ package services
 
 import (
 	"context"
+	"errors"
+	"path/filepath"
 	"testing"
 
+	"songloft/internal/database"
 	"songloft/internal/database/testutil"
 	"songloft/internal/models"
 )
@@ -281,6 +284,116 @@ func TestImportLocalSongNoFile(t *testing.T) {
 	}
 }
 
+func TestImportLocalSongFromOtherMusicFolder(t *testing.T) {
+	db := testutil.OpenMemoryDB(t)
+	svc := NewBackupService(db)
+	ctx := context.Background()
+	root := filepath.Join(t.TempDir(), "music")
+	svc.SetMusicPathProvider(func() string { return root })
+
+	introPath := filepath.Join(root, "Band", "Album", "01 Intro.flac")
+	songPath := filepath.Join(root, "Band", "Album", "02 Song.flac")
+	for _, s := range []models.Song{
+		{Type: models.TypeLocal, Title: "Intro", Duration: 120, FileSize: 1000, FilePath: introPath, Format: "flac"},
+		{Type: models.TypeLocal, Title: "Intro", Duration: 95, FileSize: 2000, FilePath: filepath.Join(root, "Other", "Album", "01 Intro.flac"), Format: "flac"},
+		{Type: models.TypeLocal, Title: "Song", Duration: 200, FileSize: 3000, FilePath: songPath, Format: "flac"},
+	} {
+		if err := db.SongRepository().Create(ctx, &s); err != nil {
+			t.Fatalf("create song: %v", err)
+		}
+	}
+
+	data := &models.BackupData{
+		Version: 1,
+		Playlists: []models.BackupPlaylist{
+			{
+				Name: "本地歌单",
+				Type: models.PlaylistTypeNormal,
+				Songs: []models.BackupSong{
+					{Type: models.TypeLocal, Title: "Song", Duration: 200, FileSize: 3000, FilePath: "/home/me/Music/Band/Album/02 Song.flac"},
+					{Type: models.TypeLocal, Title: "Intro", Duration: 120, FileSize: 1000, FilePath: "/home/me/Music/Band/Album/01 Intro.flac"},
+					{Type: models.TypeLocal, Title: "Intro", Duration: 120, FileSize: 1000, FilePath: "/home/me/Music/01 Intro.flac"},
+				},
+			},
+		},
+	}
+
+	result, err := svc.ImportFromMusicPath(ctx, data, "/home/me/Music")
+	if err != nil {
+		t.Fatalf("Import() error = %v", err)
+	}
+	if result.SongsMatched != 2 || result.SongsSkipped != 1 {
+		t.Errorf("import result = %+v, want two matched and one skipped", result)
+	}
+	pl, err := db.PlaylistRepository().FindByName(ctx, "本地歌单")
+	if err != nil {
+		t.Fatalf("FindByName: %v", err)
+	}
+	songs, err := db.PlaylistSongRepository().GetSongs(ctx, pl.ID)
+	if err != nil {
+		t.Fatalf("GetSongs: %v", err)
+	}
+	if len(songs) != 2 || songs[0].FilePath != songPath || songs[1].FilePath != introPath {
+		t.Errorf("playlist songs = %+v, want 02 Song then the Band 01 Intro", songs)
+	}
+}
+
+func TestBackupLocalSongMatch(t *testing.T) {
+	parent := t.TempDir()
+	root := filepath.Join(parent, "Music")
+	const relative = "Band/Album/track.flac"
+	for _, tc := range []struct {
+		name, targetPath, backupPath string
+		sourceSize, targetSize       int64
+		sourceDuration, duration     float64
+		ambiguous, exact             bool
+		wantMatch, wantIndex         bool
+	}{
+		{name: "moved", backupPath: relative, sourceSize: 1000, targetSize: 1000, sourceDuration: 120.5, duration: 120, wantMatch: true, wantIndex: true},
+		{name: "same path priority", exact: true, wantMatch: true},
+		{name: "no declared relative path", sourceSize: 1000, targetSize: 1000, sourceDuration: 120, duration: 120},
+		{name: "outside root", targetPath: "../Music2/" + relative, backupPath: relative, sourceSize: 1000, targetSize: 1000, sourceDuration: 120, duration: 120, wantIndex: true},
+		{name: "shorter directory", targetPath: "Album/track.flac", backupPath: relative, sourceSize: 1000, targetSize: 1000, sourceDuration: 120, duration: 120, wantIndex: true},
+		{name: "invalid relative path", backupPath: "../Music/" + relative, sourceSize: 1000, targetSize: 1000, sourceDuration: 120, duration: 120},
+		{name: "unknown source size", backupPath: relative, targetSize: 1000, sourceDuration: 120, duration: 120},
+		{name: "unknown target size", backupPath: relative, sourceSize: 1000, sourceDuration: 120, duration: 120, wantIndex: true},
+		{name: "different size", backupPath: relative, sourceSize: 1000, targetSize: 2000, sourceDuration: 120, duration: 120, wantIndex: true},
+		{name: "unknown source duration", backupPath: relative, sourceSize: 1000, targetSize: 1000, duration: 0.5},
+		{name: "unknown target duration", backupPath: relative, sourceSize: 1000, targetSize: 1000, sourceDuration: 0.5, wantIndex: true},
+		{name: "different duration", backupPath: relative, sourceSize: 1000, targetSize: 1000, sourceDuration: 121, duration: 120, wantIndex: true},
+		{name: "ambiguous", backupPath: relative, sourceSize: 1000, targetSize: 1000, sourceDuration: 120, duration: 120, ambiguous: true, wantIndex: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			targetRelative := tc.targetPath
+			if targetRelative == "" {
+				targetRelative = relative
+			}
+			targetPath := filepath.Join(root, filepath.FromSlash(targetRelative))
+			sourcePath := filepath.Join(parent, "OldMusic", filepath.FromSlash(relative))
+			if tc.exact {
+				sourcePath = targetPath
+			}
+			local := localSongs{
+				musicRoot: root,
+				byPath: map[string]database.LocalPathInfo{
+					targetPath: {SongID: 1, Duration: tc.duration, FileSize: tc.targetSize},
+				},
+			}
+			if tc.ambiguous {
+				alias := root + string(filepath.Separator) + filepath.FromSlash("./"+relative)
+				local.byPath[alias] = database.LocalPathInfo{SongID: 2, Duration: 180, FileSize: 4000}
+			}
+			id, matched := local.find(&models.BackupSong{FilePath: sourcePath, RelativePath: tc.backupPath, Duration: tc.sourceDuration, FileSize: tc.sourceSize})
+			if matched != tc.wantMatch || (matched && id != 1) {
+				t.Errorf("find() = (%d, %t), want match: %t", id, matched, tc.wantMatch)
+			}
+			if indexed := local.byRelative != nil; indexed != tc.wantIndex {
+				t.Errorf("index built = %t, want %t", indexed, tc.wantIndex)
+			}
+		})
+	}
+}
+
 func TestImportUnsupportedVersion(t *testing.T) {
 	db := testutil.OpenMemoryDB(t)
 	svc := NewBackupService(db)
@@ -384,5 +497,35 @@ func TestImportRoundTrip(t *testing.T) {
 	}
 	if bp1.Songs[0].DedupKey != bp2.Songs[0].DedupKey {
 		t.Errorf("song dedup_key mismatch: %q vs %q", bp1.Songs[0].DedupKey, bp2.Songs[0].DedupKey)
+	}
+}
+
+func TestBackupImportRollsBackOnSongWriteFailure(t *testing.T) {
+	db := testutil.OpenMemoryDB(t)
+	ctx := context.Background()
+	if _, err := db.DB().ExecContext(ctx, `CREATE TRIGGER fail_backup_song BEFORE INSERT ON songs
+		WHEN NEW.title = 'unwritable' BEGIN SELECT RAISE(ABORT, 'test song write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	data := &models.BackupData{
+		Version: models.BackupVersion,
+		Tags:    []models.BackupTag{{ID: 1, Name: "restored tag", Color: "#000000"}},
+		Playlists: []models.BackupPlaylist{
+			{Name: "prior playlist", Type: models.PlaylistTypeNormal, Songs: []models.BackupSong{
+				{Type: models.TypeRemote, Title: "good song", URL: "https://example.test/song.mp3"},
+			}},
+			{Name: "second playlist", Type: models.PlaylistTypeNormal, Songs: []models.BackupSong{
+				{Type: models.TypeRemote, Title: "unwritable", URL: "https://example.test/other.mp3"},
+			}},
+		},
+	}
+	if result, err := NewBackupService(db).Import(ctx, data); err == nil || result != nil {
+		t.Fatalf("expected the song error to abort the import, got %+v, err %v", result, err)
+	}
+	if _, err := db.PlaylistRepository().FindByName(ctx, "prior playlist"); !errors.Is(err, database.ErrNotFound) {
+		t.Fatalf("earlier playlist was not rolled back: %v", err)
+	}
+	if _, err := db.SongTagRepository().GetByName(ctx, "restored tag"); !errors.Is(err, database.ErrNotFound) {
+		t.Fatalf("earlier tag was not rolled back: %v", err)
 	}
 }

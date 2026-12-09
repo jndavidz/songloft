@@ -143,6 +143,7 @@ After changes you must run `make swagger` and commit `docs/swagger.json`, `docs/
 
 ## Documentation Conventions (Hard Rules)
 
+- Use generic names in documentation, examples, and screenshots. Keep third-party music platform branding and device brands marked for removal out of these materials.
 - **Bilingual**: `README.md` ↔ `README.en.md`, `AGENTS.md` ↔ `AGENTS.en.md`, `docs/<name>.md` ↔ `docs/en/<name>.md`. Any add/modify/delete of content, structure, or links must land in both versions; confirm the counterpart exists first, and make single-language exceptions intentional
 - **Docs site**: read [docs/en/development.md](docs/en/development.md) before editing. `quick-start` / `changelog` are generated from the root `README` / `CHANGELOG` and must not be hand-edited; edit submodule-synced pages in the source repo, then bump the pointer; `docs/repowiki/` is tracked hand-maintained Markdown and is edited directly
 
@@ -174,7 +175,7 @@ When you need to actually exercise a change in the UI, use Dockerized headless C
 - Lynx plugins use `@songloft/lynx-plugin-sdk` and `NativeModules.SongloftPluginBridge`, not `window.SongloftPlugin`
 - Permissions: manifest `permissions` are validated at runtime; **a new permission must be synced in three places: host `AllPermissions`, toolchain `VALID_PERMISSIONS`, and scaffold `AVAILABLE_PERMISSIONS`**. `net` does not cover `net:insecure-tls`
 - The background pump must stay event-driven (`asyncSignal` + `GetNextTimerDeadline`); do not revert to fixed polling. `executeInEnv` must call `signalAsync` on return
-- UDP/TCP each count toward an independent 8-sockets-per-plugin quota; active sockets prevent idle eviction. TCP only allows private/loopback/link-local addresses, and data is base64
+- UDP and TCP each have an independent quota of 8 sockets per plugin. Active sockets prevent idle eviction. TCP data is base64. Plugin TCP, `fetch`, and `httpStream` share the default-off outbound restriction and private proxy allowlist. With the restriction enabled, direct connections use checked addresses and HTTP redirects follow the same policy
 - Lyrics/cover providers (`songloft.lyrics` / `songloft.covers`) need no permission, use first-match-wins, and survive idle eviction
 - Full APIs, templates, and host implementation constraints: [Plugin Development Guide](docs/en/js-plugin-development-guide.md); private registry auth: [Plugin Registry Authoring](docs/en/plugin_registry.md#private-registry-authentication)
 

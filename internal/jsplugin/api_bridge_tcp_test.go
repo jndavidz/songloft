@@ -3,7 +3,12 @@ package jsplugin
 import (
 	"encoding/json"
 	"net"
+	"strings"
 	"testing"
+
+	"songloft/internal/database/testutil"
+	"songloft/internal/jsruntime"
+	"songloft/internal/services"
 )
 
 func newTestTCPHandler() *BridgeHandler {
@@ -92,11 +97,53 @@ func TestNetTCPConnectSendClose(t *testing.T) {
 	}
 }
 
-func TestNetTCPConnectRejectsPublicAddress(t *testing.T) {
+func TestNetTCPConnectAppliesCurrentNetworkRestriction(t *testing.T) {
+	port, stop := startEchoServer(t)
+	t.Cleanup(stop)
 	h := newTestTCPHandler()
-	connReq, _ := json.Marshal(map[string]any{"host": "8.8.8.8", "port": 53})
-	if _, err := h.netTCPConnect(string(connReq)); err == nil {
-		t.Fatal("expected public address to be rejected")
+	manager := &Manager{jsManager: jsruntime.NewJSEnvManager()}
+	cfg := services.NewConfigService(testutil.OpenMemoryDB(t).ConfigRepository())
+	manager.SetConfigService(cfg)
+	h.service.jsManager = manager.jsManager
+	t.Cleanup(func() { _ = h.service.jsManager.Close() })
+	t.Cleanup(h.cleanupTCPSockets)
+	req, _ := json.Marshal(map[string]any{"host": "localhost", "port": port, "timeout": 2000})
+	if _, err := h.netTCPConnect(string(req)); err != nil {
+		t.Fatalf("default TCP: %v", err)
+	}
+
+	if err := cfg.SetJSON(services.PluginNetworkRestrictionKey, true); err != nil {
+		t.Fatal(err)
+	}
+	manager.RefreshNetworkRestriction()
+	if _, err := h.netTCPConnect(string(req)); err == nil || !strings.Contains(err.Error(), "outside the private allowlist") {
+		t.Fatalf("restricted TCP: got %v, want private allowlist rejection", err)
+	}
+	if !h.service.HasActiveTCPSockets() {
+		t.Fatal("updating the restriction closed the existing socket")
+	}
+
+	if err := cfg.SetJSON(services.ProxyPrivateAllowlistConfigKey, []string{"127.0.0.1"}); err != nil {
+		t.Fatal(err)
+	}
+	manager.RefreshNetworkRestriction()
+	if _, err := h.netTCPConnect(string(req)); err != nil {
+		t.Fatalf("allowlisted TCP: %v", err)
+	}
+}
+
+func TestNetTCPConnectFallsBackToIPv4(t *testing.T) {
+	port, stop := startEchoServer(t)
+	defer stop()
+	h := newTestTCPHandler()
+	t.Cleanup(h.cleanupTCPSockets)
+
+	req, err := json.Marshal(map[string]any{"host": "localhost", "port": port, "timeout": 2000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.netTCPConnect(string(req)); err != nil {
+		t.Fatalf("connect via localhost to an IPv4-only listener: %v", err)
 	}
 }
 
@@ -128,24 +175,5 @@ func TestNetTCPSocketQuota(t *testing.T) {
 	for _, id := range ids {
 		closeReq, _ := json.Marshal(map[string]string{"socketId": id})
 		_, _ = h.netTCPClose(string(closeReq))
-	}
-}
-
-func TestIsPrivateHostAllowed(t *testing.T) {
-	cases := []struct {
-		host string
-		want bool
-	}{
-		{"127.0.0.1", true},
-		{"192.168.1.1", true},
-		{"10.0.0.5", true},
-		{"172.16.0.1", true},
-		{"8.8.8.8", false},
-		{"1.1.1.1", false},
-	}
-	for _, c := range cases {
-		if got := isPrivateHostAllowed(c.host); got != c.want {
-			t.Errorf("isPrivateHostAllowed(%q) = %v, want %v", c.host, got, c.want)
-		}
 	}
 }

@@ -111,6 +111,14 @@ type ManagedPrepareOp struct {
 	UpdatedAt      int64
 }
 
+type MediaPlayerClient struct {
+	ID       string
+	Name     string
+	Platform string
+	Revision int64
+	Enabled  int64
+}
+
 type MediaTicket struct {
 	ID                int64
 	TokenHash         string
@@ -161,6 +169,12 @@ type Playlist struct {
 	SortBy      string
 	SortOrder   string
 	PinnedAt    sql.NullTime
+}
+
+type PlaylistCreateRequest struct {
+	RequestID   string
+	RequestHash string
+	PlaylistID  sql.NullInt64
 }
 
 type PlaylistProgress struct {

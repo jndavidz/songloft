@@ -51,9 +51,10 @@ Creates a new playlist.
 | `type` | string | Yes | Playlist type: `normal` or `radio` |
 | `description` | string | No | Playlist description |
 | `cover_url` | string | No | Cover image URL |
+| `request_id` | string | No | Creation request ID containing 1 to 100 letters, digits, underscores, or hyphens |
 
-- **201**: Returns a `Playlist` object
-- **400**: Bad request data | **409**: A playlist with the same name already exists | **500**: Creation failed
+- **201** returns a `Playlist` object. If the response is lost, retry with the same `request_id` and creation parameters to retrieve the same playlist.
+- **400** Invalid request data. **409** The name already exists, the request ID was used with different creation parameters, or the playlist created by that request was deleted. **500** Creation failed.
 
 ### GET /api/v1/playlists/{id}
 
@@ -253,12 +254,13 @@ Exports all playlists (including track associations) as a JSON file. The `Conten
     "name": "我的最爱", "type": "normal", "description": "收藏", "labels": [],
     "songs": [
       {"type":"local", "title":"夜曲", "artist":"周杰伦", "album":"十一月的萧邦",
-       "duration":253.5, "file_path":"/music/夜曲.mp3", "format":"mp3"}
+       "duration":253.5, "file_size":5043210, "file_path":"/music/夜曲.mp3", "relative_path":"夜曲.mp3", "format":"mp3"}
     ]
   }]
 }
 ```
 
+- **413**: Export exceeds the configured backup limit
 - **500**: Export failed
 
 Version 2 includes top-level `tags` definitions and song/playlist `tag_ids`. Custom references are remapped by tag name on import. Import accepts both v1 and v2; resume positions are not exported.
@@ -267,11 +269,12 @@ Current Lynx Web accepts v1/v2 for both import files and export responses, prese
 
 ### POST /api/v1/playlists/import
 
-Restores playlists from a JSON backup file (multipart/form-data). Existing playlists are merged by name, and tracks are deduplicated by content matching.
+Restores playlists from a JSON backup file (multipart/form-data). Existing playlists are merged by name. Local tracks match by original path first. A move can be resolved using the full library-relative path, matching file size and a duration difference of less than one second.
 
 - **Authentication**: Bearer Token
 - **Form field**: `file` (file, required, JSON backup file)
-- **File limit**: Maximum 32MB
+- **Query parameter** `source_music_path` accepts the original library root in the same path format as `file_path` in the backup. It derives the full relative path from `file_path` and takes precedence over `relative_path`. Use it when restoring older backups to a different root.
+- **File limit**: 256 MiB by default. Set `SONGLOFT_PLAYLIST_BACKUP_MAX_MIB` on the backend to change the shared import/export limit. The upload allows 1 MiB of additional multipart overhead.
 - **200**:
 
 ```json
@@ -290,9 +293,11 @@ Restores playlists from a JSON backup file (multipart/form-data). Existing playl
 | `playlists_merged` | Number merged into existing playlists |
 | `songs_created` | Number of newly created songs |
 | `songs_matched` | Number matched to existing songs |
-| `songs_skipped` | Number of skipped songs |
+| `songs_skipped` | Number of unmatched local tracks plus duplicate tracks already in the destination playlist |
 
-- **400**: Format error / missing file / invalid file | **500**: Import failed
+- **400**: Invalid request or backup file
+- **413**: Backup or upload exceeds the configured limit
+- **500**: Import failed
 
 ## Additional current interfaces
 

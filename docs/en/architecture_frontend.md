@@ -9,7 +9,7 @@ The Songloft Flutter client supports six platforms: **Android, iOS, macOS, Windo
 ## Tech Stack
 
 - **Framework**: Flutter 3.41+ / Dart 3.7+
-- **State management**: flutter_riverpod ^3.1.0 (hand-written Providers, no code generation)
+- **State management**: flutter_riverpod ^3.2.1 (hand-written Providers, no code generation)
 - **Routing**: go_router ^17.1.0 (declarative routing + ShellRoute)
 - **HTTP client**: dio ^5.7.0
 - **Audio playback**: just_audio ^0.10.5 + audio_service ^0.18.17
@@ -73,7 +73,7 @@ clients/player-flutter/lib/
 │   │   └── app_router.dart          # GoRouter route configuration (with auth guard)
 │   ├── storage/                     # Local storage (6 files)
 │   │   ├── app_preferences.dart     # SharedPreferences wrapper
-│   │   ├── secure_storage.dart      # Secure storage (Token caching)
+│   │   ├── secure_storage.dart      # Session token storage
 │   │   ├── lyric_cache_service.dart # Local lyric caching
 │   │   ├── song_cache_service.dart  # Song cache service
 │   │   ├── playback_state_storage.dart  # Playback state persistence
@@ -409,16 +409,19 @@ Routing implements an authentication guard using GoRouter's `redirect` mechanism
 | Screen type | Width range | Description |
 |---------|---------|------|
 | **Mobile** | < 600px | Bottom navigation + mini player |
-| **Tablet** | 600 - 900px | Bottom navigation + player (wider) |
-| **Desktop** | 900px+ | Side navigation + player |
+| **Tablet** | ≥ 600px and < 900px | Side navigation rail + player |
+| **Desktop** | ≥ 900px | Collapsible sidebar + player |
+| **Widescreen** | ≥ 900px and aspect ratio > 2.2:1 | Side dock layout |
 
 ### Layout Architecture
 
 ```
 ShellLayout (ShellRoute builder)
 ├── AdaptiveScaffold
-│   ├── Mobile/Tablet: NavigationBar (bottom) + MiniPlayer
-│   └── Desktop: NavigationRail (side) + DesktopPlayer (bottom)
+│   ├── Mobile: bottom navigation
+│   ├── Tablet: NavigationRail
+│   ├── Desktop: collapsible sidebar
+│   └── Widescreen: side dock
 └── Content area (GoRouter child)
 ```
 
@@ -481,8 +484,6 @@ final borderRadius =
 - **CompactPlayButton**: Icon-only button (`IconButton`), no background fill, used in compact spaces like the mini player bar
 - **Browse Card FAB**: `Material(shape: CircleBorder())` floating circular button with elevation, shown on grid card hover for quick play
 - **"Play All" FilledButton**: `FilledButton.icon` pill-shaped button with text label, used in playlist/category page headers
-
-<a id="deployment-modes"></a>
 
 ## Deployment Modes
 
@@ -549,13 +550,11 @@ SongloftAudioHandler (extends BaseAudioHandler)
 └── audio_session (audio focus management)
 ```
 
-<a id="platform-adaptation"></a>
-
 ### Platform Adaptation
 
-- **Android**: foreground service runs continuously (`androidStopForegroundOnPause: false`), compatible with aggressive reclamation strategies such as HyperOS3
+- **Android**: foreground service runs continuously (`androidStopForegroundOnPause: false`), to help prevent interruptions on Android systems with aggressive resource reclamation
 - **Android 13+**: requests notification permission at runtime
-- **macOS**: secure_storage automatically falls back to SharedPreferences when unsigned
+- **Session persistence** uses `SharedPreferences` on native platforms and Web.
 - **Audio backend**: all native platforms (Win/Linux/macOS/Android/iOS) uniformly use `just_audio_media_kit` (libmpv), enabling in-app video, with no fallback (the kill-switch has been removed; falling back to AVPlayer/ExoPlayer is no longer supported)
 
 ## Development Commands

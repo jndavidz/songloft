@@ -43,6 +43,8 @@ Manager（管理器）
 
 ---
 
+插件可以把可控设备提供给 Songloft 的统一媒体设备 API。注册和控制约定见[媒体设备 API](media-players.md#插件提供者协议)。
+
 ## 2. 快速开始
 
 推荐使用官方工具链 [songloft-plugin-toolchain](https://github.com/songloft-org/plugin-toolchain)，5 分钟创建、构建并上传你的第一个 JS 插件。
@@ -240,6 +242,8 @@ static/              # 静态资源目录（可选）
 
 > 公共资源（CSS 变量/reset/MD3 组件样式、字体、API 工具库）由主程序自动注入，插件无需打包。详见 [§8. 静态资源](#8-静态资源)。
 
+解压上限为单个文件 128 MiB、整个插件包 512 MiB。清单 `plugin.json` 的上限为 1 MiB。
+
 ### plugin.json 字段说明
 
 | 字段 | 类型 | 必填 | 说明 |
@@ -291,6 +295,8 @@ static/              # 静态资源目录（可选）
 - 插件列表 API 以 snake_case 的 `render_engine` 字段返回该值
 - 该字段可随版本改：不想再用 Lynx 就发一个把它改回 `webview`（或删掉）的新版本
 
+普通网页插件应提供自己的 `static/index.html`，可用 `@songloft/client-sdk` 与宿主通信。Flutter Web 主界面可通过同源 iframe 打开这类已安装插件，也可将插件加入导航栏。渲染方式取决于插件的清单和入口页；已有 Lynx 插件要提供普通网页界面时，需要随插件分发实际的 HTML 和 JavaScript。
+
 #### 什么时候该声明 `lynx`
 
 **只有使用 ReactLynx 开发并经过实测的插件才声明。** Lynx 是完全不同于 WebView 的渲染路径——插件 UI 使用 ReactLynx 编写，编译产物为 `.lynx.bundle`，宿主通过 Lynx `<frame>` 元素原生加载。
@@ -314,7 +320,7 @@ static/
 
 **与宿主通信**：Lynx 插件不使用 `window.SongloftPlugin` / `@songloft/client-sdk`（那些是 WebView 专用），而是通过 `@songloft/lynx-plugin-sdk` 提供的 `invokeHost` / `onPlayerState` / `onThemeChange` 等 API，底层走 `NativeModules.SongloftPluginBridge` 原生桥。
 
-**回退机制**：不支持 Lynx 的客户端（如 Flutter 版本）会打开 `index.html`，由 web-core 加载 `.web.bundle` 在 WebView 中渲染——功能等价，只是失去原生性能优势。
+Flutter 等客户端回退时会打开 `index.html`，由 Lynx Web Core 在系统 WebView 或 Flutter Web 的 iframe 中加载并渲染 `.web.bundle`。Web Core 会探测 WebAssembly 能力并选择解码器，Songloft 发布包提供其中的非 SIMD 路径。页面启动还取决于宿主 WebView 的 JavaScript、Worker 和 iframe 支持，当前没有单独发布的 Lynx legacy 包，也没有在启动失败时自动切换至普通 HTML 的机制。
 
 服务端按内嵌内容为 Lynx 回退页引用的宿主桥接脚本和模块生成版本 URL。插件可在回退页的桥接脚本标签上通过 `data-songloft-lynx-bundle` 声明自己的 Web bundle 地址，例如 `static/main.web.bundle?v=<内容哈希>`。相对地址以插件页面的 `<base>` 为基准，未声明时使用原有固定地址。
 
@@ -323,7 +329,7 @@ static/
 **静态资源缓存**
 
 - 宿主文件随服务端发布，版本由服务端依据实际内容生成。插件自己的 JS、CSS、图片和字体应在构建时使用带内容哈希的文件名或 URL，并同步更新引用。内容相同可复用缓存，内容变化就请求新地址。
-- 工具链构建时会给 static/ 下的 JS、CSS、图片和字体文件名注入内容哈希并改写引用（manifest `staticHash: false` 可关闭）。Lynx 的 `main.web.bundle` / `main.lynx.bundle` 保持固定文件名以兼容直接加载固定入口的客户端及旧版宿主，其缓存版本由回退页声明（见上）。MIoT 和 Bili 早期用自定义脚本生成带版本的 `static/index.html`，该行为自工具链 2.22.0 起内置，升级依赖后自定义脚本可下线。
+- 工具链构建时会给 static/ 下的 JS、CSS、图片和字体文件名注入内容哈希并改写引用（manifest `staticHash: false` 可关闭）。Lynx 的 `main.web.bundle` / `main.lynx.bundle` 保持固定文件名以兼容直接加载固定入口的客户端及旧版宿主，其缓存版本由回退页声明（见上）。工具链自 2.22.0 起自动生成带版本的 `static/index.html`，升级后可移除实现同一行为的自定义脚本。
 - 验收时检查最终 ZIP 中的 HTML 声明与 bundle 哈希是否一致，再打开带部署子路径的回退页，确认浏览器实际请求新地址。只修改旧 URL 的缓存响应头，已经缓存一年的客户端仍可能继续用旧内容。
 
 Lynx 业务请求使用 `@songloft/lynx-plugin-sdk` 的 `apiGet<T>('/api/...')` / `apiPost<T>(path, body)` / `apiPut<T>(path, body)` / `apiDelete<T>(path)`。SDK 通过 `plugin.apiRequest` 调用当前 frame 的宿主；插件身份、认证和服务器子路径由宿主处理，插件不读取 Token。支持 GET/POST/PUT/DELETE JSON，请求最长 60 秒，桥接等待 65 秒；错误抛出异常。路径仅限当前插件 `/api` 下，禁止绝对 URL、编码路径及路径穿越。需要更新后的 Lynx 宿主，或服务端提供的 Web 回退 shim。
@@ -386,7 +392,7 @@ function onDeinit() {
 
 需要监听 SSDP 多播时，可使用 `songloft.net.udpBind({address: "0.0.0.0:1900", reuseAddress: true})` 后调用 `udpJoinMulticast(socketId, "239.255.255.250")`。`reuseAddress` 默认关闭，只设置 `SO_REUSEADDR`；同端口其他 socket 也须允许复用，否则仍会失败。旧宿主会忽略该选项。声明 `net` 权限，停用时关闭 socket；活跃 UDP socket 会阻止插件被空闲驱逐。
 
-出站 TCP 连接使用 `songloft.net.tcpConnect(host, port, options?)`，返回带 `send()/onData()/onClose()/close()` 的 socket 句柄，同样需要 `net` 权限。数据接收复用 UDP 的 host event 推送模型；**`data` 是 base64 编码的原始字节**（send 侧 `btoa`、onData 侧 `atob`）：TCP 是字节流，一次读取可能截断在多字节 UTF-8 字符中间，raw string 会被 `json.Marshal` 替换为 U+FFFD 而永久损坏，插件需跨 chunk 累积字节后再解码。仅允许连接私有 / 回环 / 链路本地地址（防 SSRF）；与 UDP 各自独立计每插件 8 个 socket 配额，有活跃 TCP 连接的插件不会被空闲驱逐。典型用途：控制本机 MPD（6600 端口 idle 事件推送）。
+出站 TCP 连接使用 `songloft.net.tcpConnect(host, port, options?)`，返回带 `send()/onData()/onClose()/close()` 的 socket 句柄，同样需要 `net` 权限。数据接收复用 UDP 的 host event 推送模型；**`data` 是 base64 编码的原始字节**（send 侧 `btoa`、onData 侧 `atob`）：TCP 是字节流，一次读取可能截断在多字节 UTF-8 字符中间，raw string 会被 `json.Marshal` 替换为 U+FFFD 而永久损坏，插件需跨 chunk 累积字节后再解码。TCP 与 UDP 各自独立计每插件 8 个 socket 配额，有活跃 TCP 连接的插件不会被空闲驱逐。典型用途：控制本机 MPD（6600 端口 idle 事件推送）。TCP 和插件 HTTP 共用[出站限制](#plugin-network-restriction)。
 
 **返回值结构：**
 
@@ -399,6 +405,8 @@ function onDeinit() {
     body: "..."               // 响应体（字符串）
 }
 ```
+
+插件可以通过 `Location` 返回跳转。宿主管理会话 Cookie、CORS 和 HTTP 连接与消息分帧，插件响应中的这些头会被过滤。
 
 **示例：路由分发**
 
@@ -422,6 +430,8 @@ function onHTTPRequest(req) {
 ### onWebSocket(req, socket)
 
 客户端连接 `/api/v1/jsplugin/{entryPath}/...` 并发起 WebSocket upgrade 时调用。插件必须声明 `websocket` 权限。`onWebSocket` 应注册消息/关闭/错误回调后返回，连接生命周期由宿主托管。
+
+浏览器的 `Origin` 必须与请求的主机和端口一致。反向代理需要保留浏览器发送的 `Host`，包括非默认端口。原生客户端可以省略 `Origin`。单条入站消息上限为 1 MiB。
 
 **参数 `req` 结构：**
 
@@ -465,6 +475,10 @@ globalThis.onWebSocket = async function(req, socket) {
 使用标准全局 `fetch` 函数发起 HTTP 请求（由运行时 polyfill 提供，返回 Promise）。**无需声明权限**。
 
 宿主运行时的 `fetch` 和 `songloft.net.httpStream` 优先使用 Songloft 的全局 HTTP 代理设置（`/settings/http-proxy`），修改后对后续请求即时生效，无需重启或重载插件。设置为空时，按进程的 `HTTP_PROXY`、`HTTPS_PROXY` 和 `NO_PROXY`（也支持小写）处理。回环目标自动直连。此规则适用于插件后端的请求，浏览器页面中的 `fetch` 由浏览器处理。
+
+<a id="plugin-network-restriction"></a>
+
+**插件出站限制**可在 Flutter 的「设置 → 网络」和 Lynx 的「设置 → 网络代理」中管理，对应接口是 `GET/PUT /api/v1/settings/plugin-network-restriction`。默认关闭，插件 TCP 和 HTTP 均允许访问公网及私网目标。开启后，访问私网、回环、链路本地、运营商共享地址及基准测试地址须命中现有的 `/api/v1/settings/proxy-private-allowlist` IP/CIDR 白名单。宿主在连接时校验实际目标地址，HTTP 重定向沿用同一规则。受限模式会拒绝需经代理、无法确认实际目标地址的 HTTP 请求。新设置影响后续连接和请求，已经建立的 TCP 连接和正在读取的 HTTP 流可继续。插件凭证无权修改开关和共用白名单。
 
 ```javascript
 // GET
@@ -661,6 +675,10 @@ async function playlistsExample() {
 包含 #558 支持的宿主提供 `await songloft.playlists.replaceSongs(playlistId, songIds)`（`playlists.write`）。仅普通歌单可用；成员及顺序在一个 UnitOfWork 事务中替换，空数组清空，缺失/重复/类型不匹配的 ID 拒绝，任一写入失败均回滚。内置歌单禁止使用此整表替换接口，原有增删及排序接口不受影响。
 
 目录同步可使用 `await songloft.songs.create(inputs, { probeMetadata: false })`（`songs.write`），仅导入歌曲信息，不触发后台音频探测。省略选项时保持原有自动补齐元数据行为。该选项不下载文件，也不改变播放时的地址解析。旧宿主缺少原子接口时，应停止同步并提示升级，不要退回「先清空、后添加」。
+
+### songloft.events — 播放事件
+
+使用 `songloft.events.onPlayEvent(handler)` 订阅播放事件，使用 `songloft.events.offPlayEvent()` 取消订阅。两个方法均无需在 `plugin.json` 中声明权限。
 
 ### songloft.events — 歌单成员变更
 
@@ -1028,7 +1046,7 @@ globalThis.onHTTPRequest = (req: HTTPRequest) => router.handle(req);
 | `persistent-storage` | 读写卸载插件后仍保留的持久化存储 |
 | `net` | 使用网络 socket（UDP / 出站 TCP）及可取消的分块 HTTP 请求 |
 | `net:insecure-tls` | 允许 `fetch` 带 `X-Fetch-Insecure` 跳过 TLS 证书校验（自签 / 裸 IP 访问的自建设备）。**不被 `net` 覆盖，必须单独声明** |
-| `fs.*` | 文件系统通配符（覆盖 `fs`、`fs:music`、`fs:external`） |
+| `fs.*` | 文件系统通配符（覆盖 `fs`）；访问曲库或外部目录时，分别声明 `fs:music` 或 `fs:external` |
 
 > 注意：网络请求 (`fetch`)、定时器 (`setTimeout/setInterval`)、日志等能力**无需权限声明**，是默认宿主能力。
 
@@ -1223,6 +1241,8 @@ Lynx 和 Flutter 宿主在 `host.getInfo` 中公布 `player.playerBar`、`player
 通过能力列表决定是否显示相应入口。WebView 插件可用 `@songloft/client-sdk` 的 `player`，原生 Lynx 插件可用 `@songloft/lynx-plugin-sdk` 的 `player`。两个 npm 包从 `2.26.0` 起提供无参数的 `player.openPlayer()` 和 `player.openQueue()`，返回 `Promise<void>`。全屏播放器需要当前歌曲，队列入口独立于播放栏声明。
 
 免构建的 HTML 插件可用更新后的 `window.SongloftPlugin.player`。较早的公共脚本如果已提供 `invokeHost` 和回复确认，可以在宿主公布对应能力后，通过 `window.SongloftPlugin.invokeHost('player', 'openPlayer')` 或 `window.SongloftPlugin.invokeHost('player', 'openQueue')` 调用。
+
+当 Lynx 移动宿主公布 `player.notificationLyric` 时，HTML 插件可用 `getNotificationLyric()`、`setNotificationLyric({ line, inTitle })` 和 `clearNotificationLyric()` 临时接管车载蓝牙歌词。免构建插件使用更新后的 `window.SongloftPlugin.player`。较早的公共脚本可通过 `window.SongloftPlugin.invokeHost('player', method, params)` 调用同名方法。切歌或离开插件页会自动释放标题。[接口说明](https://github.com/songloft-org/songloft-player-lynx/blob/main/docs/reference/plugin-client-sdk.md#插件车载蓝牙歌词)
 
 ### 插件播放音效
 
@@ -1489,7 +1509,7 @@ ZIP 文件名格式：`{entryPath}.jsplugin.zip`
 
 在 `plugin.json` 配置稳定的 `updateUrl`，`download_url` 指向实际发布的 `{entryPath}.jsplugin.zip`。新增宿主能力时，`minHostVersion` 填写真正包含该能力的宿主版本，并在运行时检测能力；最低版本字段不能代替能力检查。
 
-可参考 [Navidrome 发布脚本](https://github.com/songloft-org/songloft-plugin-navidrome/blob/main/scripts/release-plugin.mjs)、[工作流](https://github.com/songloft-org/songloft-plugin-navidrome/blob/main/.github/workflows/release.yml)和[发布回归](https://github.com/songloft-org/songloft-plugin-navidrome/blob/main/tests/release_pipeline.test.mjs)。移植时替换仓库名、入口与构建检查，不要携带 MIoT 等插件特有的前端或生成数据步骤。发布脚本测试应使用本地临时 Git 远端及模拟 Release，覆盖首次发布、换日、序号、文档跳过、批量提交、失败续跑和 tag/源码对应关系，不能向真实仓库发测试包。
+可参考 [Navidrome 发布脚本](https://github.com/songloft-org/songloft-plugin-navidrome/blob/main/scripts/release-plugin.mjs)、[工作流](https://github.com/songloft-org/songloft-plugin-navidrome/blob/main/.github/workflows/release.yml)和[发布回归](https://github.com/songloft-org/songloft-plugin-navidrome/blob/main/tests/release_pipeline.test.mjs)。移植时替换仓库名、入口与构建检查，不要携带智能音箱插件等插件特有的前端或生成数据步骤。发布脚本测试应使用本地临时 Git 远端及模拟 Release，覆盖首次发布、换日、序号、文档跳过、批量提交、失败续跑和 tag/源码对应关系，不能向真实仓库发测试包。
 
 ### 加入 GitHub 社区插件发现
 
@@ -1505,7 +1525,7 @@ Release tag 不必与清单版本相同，例如 `v0.17` 可配合 `version: "0.
 
 ### 安装方式
 
-1. **开发模式（推荐）**：`songloft-plugin dev` 在本地迭代，参见 [§2.6](#26-开发模式详解-songloft-plugin-dev)
+1. **开发模式（推荐）**：`songloft-plugin dev` 在本地迭代，参见 [开发模式详解](#开发模式详解-songloft-plugin-dev)
 2. **UI 上传**：通过 Songloft 客户端的设置页面 → 插件管理上传 ZIP
 3. **目录放置**：将 ZIP 放入服务器的 `data/jsplugins/` 目录，服务启动时自动发现
 4. **API 上传**：`POST /api/v1/jsplugins/upload`，multipart 字段名 `file`（开发模式底层即此接口）
@@ -1656,10 +1676,10 @@ async function useTranslation(text) {
 
 ### 新增权限的同步清单
 
-新增权限常量必须同步三处，否则插件根本无法使用：
+新增权限常量必须同步三处：
 
 1. 宿主 `internal/jsplugin/permissions.go` 的 `AllPermissions`
-2. `plugins/toolchain/packages/plugin-builder/src/manifest.ts` 的 `VALID_PERMISSIONS`——它在 build 时硬失败（`unknown permission: xxx`），漏了这处插件连产物都出不来
+2. `plugins/toolchain/packages/plugin-builder/src/manifest.ts` 的 `VALID_PERMISSIONS`。构建和校验遇到未知权限名时输出告警并继续。
 3. `plugins/toolchain/packages/create-songloft-plugin/src/index.ts` 的 `AVAILABLE_PERMISSIONS`（脚手架勾选列表）
 
 `ValidatePermissions` 对未知权限**只 warn 不拒绝**：它挂在安装/更新的必经路径上，拒绝会让声明新权限的插件在旧宿主上直接装不上。`minHostVersion` 是纯信息字段，宿主从不强制；新权限仍需等宿主版本铺开后再发插件。

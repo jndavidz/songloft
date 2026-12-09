@@ -10,6 +10,171 @@
 
 ## 条目
 
+### 同时审查文档源码和构建产物
+
+- 主仓库基线 `a7edcaa` 的文档站会把带「文档」标签的 GitHub Issue 和评论原样导入。已上线的插件合集出现了第三方平台名称，单查 Git 管理的 Markdown 无法发现这部分内容。
+- 在 GitHub 修订参与同步的 Issue 正文和评论，再检查源码、构建后的 HTML、导出 Markdown 和 LLM 索引。Seen 1× (2026-12-08)。[内容来源说明](docs/development.md)
+
+### 用构建后的 HTML 验证文档目录与 API 模型链接
+
+- 本次审查在主仓库基线 `4619c80` 上成功构建文档站，但检查生成的 HTML 发现 RepoWiki 目录使用 GitHub 标题锚点，Swagger 模型生成器使用已关闭的标题属性语法。两类链接均会跳不到对应章节。
+- 同时检查站点本身的页面与片段 ID，验证同页目录和跨页模型引用。保留 VitePress 的已有标题 ID，为仓库 Markdown 提供 GitHub 标题别名，生成模型使用显式锚点。Seen 1× (2026-12-08)。
+- 同轮审查发现默认语言菜单为 24 个单语页面生成了不存在的对应 URL。根据构建页面清单判断译文是否存在，缺少译文时跳到目标语言首页。197 个构建页面的本地链接检查通过，在 Chrome 的桌面和移动视口实际点击，验证了对应页和首页跳转。
+
+### 曲库冒烟验证使用已写完的音频文件
+
+- 验证安装后的首次扫描时，用复制完成至少 10 秒的音频。测试夹具可以显式把修改时间设得更早，同时检查扫描结果和播放接口。Songloft 会暂时跳过刚修改的文件，以免导入未写完的歌曲。
+- 主仓库基线 `6847287` 上验证 AI 安装教程的 Compose 示例时，Linux 上的缓存 dev 镜像 `sha256:618e702a7d01d420774673ad6ee3feb911640d728311e6d1d844ee990f897847` 在首次扫描中跳过了刚生成的 WAV。将夹具的修改时间回拨一分钟再测，同样的只读挂载成功导入并返回 WAV 音频流，重建容器后曲库仍在。Seen 1× (2026-12-08)。
+
+### 用真实向导验证插件清单
+
+- 修改脚手架时，用实际向导生成各相关模板，并让 builder 校验生成的清单。核对叠加层输出的字段以及向导自动生成的入口名。
+- `plugin-toolchain` 基线 `bded4c3` 实测生成的 Lynx 清单将选中的 `persistent-storage` 覆盖成 `storage`，向导还接受了 builder 拒绝的 `1audit_lynx`。修复后实际生成 Lynx、Vanilla 和 Vue 项目，确认勾选权限进入清单和 ZIP，非法入口名在向导中被拒绝，数字开头的目录名得到有效的默认入口名。Seen 1× (2026-12-08)。
+
+### 对照宿主权限检查验证插件打包
+
+- 权限名以宿主 `AllPermissions` 和实际运行时检查为准。工具链对未知名称记录告警，检查清单格式时仍拒绝非字符串和空权限值。说明通配符覆盖范围时核对宿主的实际匹配行为。
+- `plugin-toolchain` 基线 `bded4c3` 的 CLI 拒绝声明 `events` 的插件。修复后，构建和校验都告警并成功，ZIP 保留原清单声明。宿主基线 `f7430af` 的匹配测试确认 `fs.*` 仅匹配 `fs`，访问曲库和外部目录分别需要 `fs:music` 和 `fs:external`。Seen 1× (2026-12-08)。 [Issue](https://github.com/songloft-org/plugin-toolchain/issues/10)
+
+### Termux 发布包要使用 Android 系统 DNS
+
+- [songloft-org/songloft#618](https://github.com/songloft-org/songloft/issues/618) 的日志记录了向 `[::1]:53` 查询设备厂商的账号服务域名 被拒绝。Android 14 模拟器没有 `/etc/resolv.conf`，基线 `a07d8c4` 的静态 Linux 构建通过 JS 插件 `fetch` 复现了同样的错误。
+- Termux 使用启用 CGO 的 Android NDK 构建。发布时检查 ARM64 完整版和精简版均链接 Android 的 `linker64` 与 `getaddrinfo`。同一模拟器里的 Android x86_64 构建通过插件访问该账号服务域名得到 HTTP 200，强制使用 Go 解析器后再次复现失败。ARM64 Termux 真机待验。Seen 1× (2026-12-06)。
+- 提交 `30bf767` 的首轮发布在 Ubuntu 26.04 runner 上因 `PATH` 找不到 `sdkmanager` 而失败。通过 `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager` 安装固定版本的 NDK。 [首次发布日志](https://github.com/songloft-org/songloft/actions/runs/47610397701/job/145959199975)
+
+### Windows 自托管打包要检查依赖下载地址和服务账号权限
+
+- 主仓库 `4740c15` 的 Windows Flutter Bundle 使用自托管主机时，HTTPS 请求 GitHub Release 资产成功，请求 Google Flutter 存储和 `proxy.golang.org` 超时。注册机器前分别探测工具链、包仓库和已固定的 SDK 版本。
+- Windows runner 的 `.env` 使用 Flutter 文档列出的 CFUG 镜像和 Goproxy.cn。真机访问 CFUG 索引与 Goproxy.cn 的 Go 模块及校验数据库路径均收到 HTTP 200。Flutter 子模块 `bb16282` 的 MSVC 原生测试通过 3 项。 Seen 1× (2026-12-05)。 [Flutter 镜像说明](https://docs.flutter.dev/community/china)
+- 首次验收的 Node 下载较慢，重试前预置同 GitHub 托管构建版本和官方校验值的 Node、Go 缓存。此前共享 FFmpeg 产物约 75 MB，Windows x64 ZIP 约 8 MB。Windows 作业下载该目标的 ZIP 和同一份解析清单。 [GitHub 托管构建](https://github.com/songloft-org/songloft/actions/runs/47486767974/job/145573826534)
+- 在 Windows 自托管验收中，FFmpeg 解析器直接拼接 `file://` 和命令行路径，入口条件为假，进程返回 0 且没有生成清单。用 `pathToFileURL` 转换入口路径，并在带空格的路径下测试 CLI。Windows 的 FFmpeg 解包步骤使用 Git Bash 提供的 `unzip`。 [自托管验收记录](https://github.com/songloft-org/songloft/actions/runs/47492128795/attempts/2)
+- Flutter 在解析完 Dart 依赖后需要为插件创建符号链接。验收时用 runner 服务账号运行 Dart 并实际创建一个链接。向服务账号 `LOCAL SERVICE` 授予 `SeCreateSymbolicLinkPrivilege` 并重启 runner 后，该测试通过。 [Flutter 依赖失败日志](https://github.com/songloft-org/songloft/actions/runs/47494465138/attempts/1)
+- `smtc_windows` 通过 Cargokit 构建 Rust 库。Windows 自托管验收最初只显示 `MSB8066`。在 runner 服务账号下用 CMake 的 `/v:normal` 重放 `smtc_windows_cargokit` 目标，定位到 `rustup not found in PATH`。为 runner 配置独立的 MSVC Rust 工具链，并在同一账号下编译、运行 Rust 程序。 [Windows 打包失败日志](https://github.com/songloft-org/songloft/actions/runs/47494465138/attempts/2)
+- 中文 Windows 的 MSVC 按代码页 936 读取无 BOM 的 UTF-8 源码时，`flutter_window.cpp` 触发 `C4819`。给 runner 设置 `CL=/utf-8` 后，用服务账号编译含中文和 emoji 的 C++ 字面量，确认编译结果保留预期码点。 [Windows 编译失败日志](https://github.com/songloft-org/songloft/actions/runs/47494465138/attempts/3) · [MSVC 编码选项](https://learn.microsoft.com/en-us/cpp/build/reference/utf-8-set-source-and-executable-character-sets-to-utf-8?view=msvc-170)
+- 主仓库 `a92e5ce` 的 Windows Flutter Bundle 在 `songloft-release-win-x64` 上通过完整构建和三项原生测试，上传的 ZIP 含 Flutter 主程序、Go 后端、WebView 测试程序及 FFmpeg、FFprobe。 [Windows 自托管验收](https://github.com/songloft-org/songloft/actions/runs/47494465138/job/145634764066)
+
+### Windows Bundle 按 Release 尝试轮次核对派发作业
+
+- `7a85fa5` 和 `da3d000` 的 hosted worker 在来源校验时报 `Windows Bundle requires an active main Release`。Actions 作业记录显示出错时派发作业正在运行。旧错误未记录被拒绝的字段，无法确认这两次调用读到的工作流状态。 [首次失败](https://github.com/songloft-org/songloft/actions/runs/47611064583/job/145960621085) · [再次失败](https://github.com/songloft-org/songloft/actions/runs/47616145123/job/145976594651)
+- GitHub 可在部分作业已运行时把工作流整体标为 `queued`。按父运行 ID 和尝试轮次读取作业，确认 `Dispatch Flutter Windows Bundle` 仍在运行。继续校验工作流路径、仓库、分支、事件、轮次和后端 SHA，拒绝已结束的父运行。受控 CLI 重放中，旧代码拒绝整体为 `queued` 且派发作业运行中的父 Release，新代码读取构建信息，并拒绝已经结束的派发作业。 [Actions 作业接口](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt)
+- 验证基线 `da3d000` 加本地工作树，脚本和测试的哈希清单摘要前 12 位为 `bd5c22d85e85`。Linux x86_64 和 Node 22.17.1 上，`node --test scripts/tests/*.test.mjs` 通过 98 项。GitHub 托管与自托管打包待同一修复提交验收。Seen 1× (2026-12-06)。
+
+### GitHub Pages 应完成正在运行的部署
+
+- Issue 事件相继取消了主仓库 `da0cedb` 和 `f82f1ea` 的 push 部署。`da0cedb` 的最后一轮成功上传了约 19 MB 的站点产物，GitHub Pages 创建部署后返回 `deployment_failed`。服务未提供更具体的失败原因。后续 `f82f1ea` 部署成功，中英文主页都返回 HTTP 200。 [失败运行](https://github.com/songloft-org/songloft/actions/runs/47618157454) · [恢复运行](https://github.com/songloft-org/songloft/actions/runs/47622546678)
+- Pages 并发组允许进行中的运行完成，并由 GitHub 保留最新一轮排队任务。部署步骤失败时等待 30 秒，使用同一轮产物重试一次。第二次失败由工作流上报。以 `f82f1ea` 加本地改动验证，工作流和两份说明文件的哈希清单摘要前 12 位为 `2b8cb4ebbbf8`。Linux x86_64、Node 22.17.1 下通过 `actionlint`、本地工作流结构检查和 `npm run docs:build`，构建无 Issue 数据。新配置待远端 CI 验收。Seen 1× (2026-12-06)。 [GitHub Actions 并发说明](https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency)
+
+### 飞牛原生包使用静态媒体工具
+
+- Songloft 飞牛 FPK 在 `c1dabf7` 工作树验证时，桌面 ARM64 Release 的 FFmpeg 与 FFprobe 要求 `GLIBC_2.38`，x86_64 产物依赖额外的宿主共享库。原生包用同架构的固定 OCI 层摘要取出静态工具，并用 `readelf` 检查 ELF 架构、解释器与动态依赖。
+- 本地两种架构的 FPK 均经 `fnpack` 打包成功。Linux x86_64 用解包后的进程验证启停、首次扫描、撤销授权后的记录保留，以及 WAV 转 MP3 与探测。ARM64 运行和飞牛真机验收待执行。Seen 1× (2026-12-05)。 [打包脚本](integrations/fnos/build.py)
+
+### 在成品 FPK 中核对飞牛桌面入口和服务设置
+
+- 基线 `225c684` 的成品 FPK 有两个桌面入口且没有向导表单。给首次设置和日常使用共用一个入口，在安装、升级和应用设置向导中使用相同字段。改变端口时，清单、桌面 URL 和服务监听都读取 `wizard_port`。 [飞牛清单文档](https://developer.fnnas.com/docs/core-concepts/manifest/)
+- 新的冒烟检查在旧 FPK 上因第二个入口失败。新版两种架构的成品包均有三份表单和一个桌面入口。Linux x86_64 验证修改账号、密码、端口和旧端口释放，冲突端口保留原进程。用旧包创建歌单后，切换新版生命周期脚本和二进制并读取原库，确认歌单仍可访问。飞牛真机的向导展示、保存和桌面刷新待验。Seen 1× (2026-12-05)。 [冒烟检查](integrations/fnos/smoke.py)
+
+### 自托管 Apple Bundle 要验证 Xcode 与部署目标
+
+- `45ebac1` 的 Flutter Apple Bundle 在自托管 Mac 使用 Flutter 3.44.6 和 Xcode 27.1 时，`lipo -verify_arch` 同时校验两个架构失败，逐一校验都通过。换用 Xcode 26.6 命令行工具的 `lipo` 后，Xcode 27.1 仍因 macOS 10.15 部署目标低于其支持的 12.0 拒绝编译。 [自托管构建](https://github.com/songloft-org/songloft/actions/runs/47382576311/job/145224824336) · [Flutter 上游修复](https://github.com/flutter/flutter/pull/188625)
+- 保留当前部署目标时，选择带 Xcode 26.6 的构建环境。同一 SHA 改用 GitHub 托管 `macos-latest` 重跑后，macOS 与 iOS Bundle 均通过。Seen 1× (2026-12-05)。 [托管重跑](https://github.com/songloft-org/songloft/actions/runs/47382576311/job/145242553605)
+- 基于 `a02764e` 的本地工作流验证中，Flutter 3.44.8 修复了 `lipo` 校验。用单步 `XCODE_XCCONFIG_FILE` 覆盖 Xcode 工程和 CocoaPods 的部署目标。Xcode 27.1 上重放实际打包步骤后，macOS ZIP 的两个应用架构均声明 12.0，签名检查通过。iOS IPA 的主应用和 Live Activity 分别声明 15.0 与 16.2，内置后端和转码符号检查通过。v2.13.15 的旧 IPA 主应用声明 13.0，工作流仅在 Xcode 27 及以上应用 iOS 覆盖。 [Flutter 3.44.8 更新记录](https://github.com/flutter/flutter/blob/3.44.8/CHANGELOG.md#3448)
+
+### 保存队列要能重试第一次创建请求
+
+- Flutter `328ce50` 和 Lynx `07178b26` 在创建歌单已提交、响应丢失时留下空歌单，同名重试返回 409。客户端在首次发送前保存队列和 `request_id`。后端在同一事务内绑定请求参数和歌单 ID，重试返回原歌单，避免按名称误接其他歌单。
+- 用真实后端和本地代理在 201 后断开连接，验证客户端重试复用请求标识并写入原歌单。八个并发创建请求返回同一个 ID。Seen 1× (2026-12-04)。
+
+### 区分电台探测失败和识别为普通音频
+
+- `04ef32b` 在旧 FLV 地址改为 MP3 时保留了旧容器，播放请求返回 502。探测应区分未知结果与已识别的直出音频。前者保留旧结果，后者清除旧容器。
+- 在本地后端与真实 FLV、MP3 夹具中，HTML 错误页保留检测记录，随后切换 MP3 并切回「自动」时返回普通播放地址，HTTP 200 返回完整 MP3。Seen 1× (2026-12-04)。
+
+### 用运行时实际选择的 WASM 判断 Lynx 兼容性
+
+- 在 [songloft-org/songloft#616](https://github.com/songloft-org/songloft/issues/616) 中，v2.13.14 预加载了多种 WASM。定位启动问题时，核对运行时选择的解码器、首屏渲染和失败阶段。用 Docker Chrome 121 令 SIMD 探测返回 false 后，发布镜像加载 `legacy-wasm-js.js` 和 `8585c2144c.module.wasm`，主页面显示登录框，智能音箱插件的 HTML 回退页也渲染出内容。飞牛 App 的 iOS 16.3 真机待复测。Seen 1× (2026-12-04)。
+
+### 后端更新检查在版本缺失时要返回失败
+
+- 范围为 [songloft-org/songloft#613](https://github.com/songloft-org/songloft/issues/613)，基线 `b8cb2e43`。上游可返回 HTTP 200 但缺少版本号，空版本可能被比较成「已是最新」。先检查响应大小、JSON 类型与版本字段，再比较版本。检查失败时保留明确的错误响应，让客户端能直接重试。
+- 新增的内嵌 Web 清单接口只从固定 Lynx 仓库的正式版或 dev 附件读取。Go 回归通过测试 HTTP 服务验证两个固定路径、缺失附件、非成功状态、无效 JSON 和大小上限。Seen 1× (2026-12-04)。
+
+### 在数据库事务内轮换刷新令牌
+
+- 范围为 [songloft-org/songloft#610](https://github.com/songloft-org/songloft/pull/610)，基线 `128ff41`。条件消费和两次插入共用一个事务，刷新时从已验证的 JWT 延续会话 ID。测试用真实 SQLite 触发器令第二次插入失败，核对旧令牌仍可使用、首次插入已回滚，并在文件库验证两个并发请求中只有一个能成功刷新。临时存储故障返回 5xx，便于客户端保留凭证。Seen 1× (2026-12-04)。
+- 同轮审核覆盖了刷新提交后使用旧访问令牌登出的情况。登出先取得写事务，再撤销同会话令牌，提交后失效缓存。旧式共享会话 ID 只在签发记录能够唯一配对时撤销刷新令牌。回归验证另一个登录仍可刷新。
+
+### 对歌单备份同时验收导出和恢复
+
+- 同一 JSON 容量上限用于导入文件和生成的导出文件。导出在临时文件中完成大小检查，再返回下载。两个临时实例用 128 MiB 配置完成 68.01 MiB 文件的导入、导出和恢复，恢复后的内容摘要匹配。64 MiB 配置导入同一文件返回 413。Seen 1× (2026-12-04)。
+- 同轮审核用 SQLite 触发器注入第二个歌单的曲目写入失败，确认先前写入的歌单和标签全部回滚。multipart 在结束边界后停止读取，保持正常上传有界。
+
+### 恢复迁移曲库时核对完整相对路径和文件信息
+
+- [songloft-org/songloft#624](https://github.com/songloft-org/songloft/pull/624) 的 `751d466` 在完整路径失配后允许按文件名与近似时长匹配。HTTP 导出和导入回归使用两套 SQLite 曲库，旧实现把不同目录中的同名曲目加入歌单，并写入源曲标签。
+- 回退匹配要求目标曲库内完整的相对路径、唯一候选、大小一致和有效时长。证据不足的本地条目计入跳过数。Linux amd64 上的 `TestBackupHTTPMovedLocalSongs` 验证两首正确曲目按顺序恢复并携带标签，无关曲目未被关联，重复导入计数正确。Seen 1× (2026-12-07)。
+- 同日复审用两套本地后端扫描了内容不同、大小和时长相同的 WAV。`1c170cf` 把目标的 `Greatest Hits/01.wav` 当成源曲库的 `Artist A/Greatest Hits/01.wav` 并写入其标签。导出时记录已知根目录下的完整相对路径。恢复旧备份时使用原路径，或从明确指定的旧根目录计算相对路径。再跑原反例时只恢复正确曲目，并确认无关曲目没有源标签。
+
+### 批量写入前也要分批查询 ID
+
+- 歌单添加接口在 `6297cdb` 基线的写入路径已分批插入，但校验歌曲时一次给 SQLite 传入所有 ID。`TestAddLargeQueueToPlaylist` 用 32,767 个 ID 走实际 HTTP handler 和内存 SQLite，覆盖超出参数上限以及跨批重复的情况。
+- 查询和插入都使用现有的批次大小。查询合并时按 ID 去重，追加仍遵循请求顺序。回归验证了最终成员及其顺序。Seen 1× (2026-12-04)。
+
+### 自定义 HTTP 拨号要保留请求的截止时间
+
+- 范围为 [songloft-org/songloft#609](https://github.com/songloft-org/songloft/issues/609)，基线 `8e76236`。Go 1.26.0 的 `http.Transport` 将连接池拨号与请求取消分离，拨号上下文失去请求的截止时间。移除截止时间传递后，用本地 HTTP 测试复现了拨号收到零值。
+- 在受限请求的上下文值中保存截止时间，再由自定义 `DialContext` 恢复，让 DNS 和逐地址拨号使用同一剩余时间。用 `TestPluginNetworkRestrictionKeepsDialDeadline` 走实际 HTTP 传输，检查拨号收到原请求的截止时间。Seen 1× (2026-12-04)。
+
+### 插件运行时加固要验证现有调用行为
+
+- 范围为 [songloft-org/songloft#611](https://github.com/songloft-org/songloft/pull/611)，基线 `dbe9b219`。候选提交 `be668458` 的现有 Go 测试通过。额外回归发现，插件动态路由返回缺少 `Location` 的 302，双栈主机名无法回退到可用的 IPv4 地址，繁忙 VM 的销毁超时则留下了原环境 ID。
+- 正确做法是通过插件 HTTP 路由断言普通跳转仍有效，让 TCP 只拨已校验的地址并保留回退，销毁 VM 时唤醒目标环境并在等待期间释放全局注册表锁。查到仓库内插件没有为 `serveFile` 设置续播参数后，保留既有尾部保护。
+- 同轮复审补测 WebSocket 的显式默认端口，以及相对缓存目录配合绝对 `cache_path` 的淘汰。比较来源前补齐默认端口，缓存索引统一使用绝对路径。Seen 1× (2026-12-04)。
+
+### 推送主仓库前验证子模块提交可从远端检出
+
+- 主仓库 `6655258` 引用了只存在于本地的 Lynx 提交 `b4b2bac3`。[Release](https://github.com/songloft-org/songloft/actions/runs/46838205746/attempts/1) 和 [Pages](https://github.com/songloft-org/songloft/actions/runs/46838205659/attempts/1) 都在检出子模块时收到 `upload-pack: not our ref`。
+- 先将子模块提交推送到其远端，再推送主仓库。在主仓库设置 `git config --local push.recurseSubmodules check`，让普通 `git push` 检查待推送的子模块引用。临时 Git 仓库验证了先拦截、补推后放行。需要核对 CI 所用远端时，从空 Git 仓库直接 fetch 对应 SHA。
+- 补推 `b4b2bac3` 后，[Release 的两个 Lynx 检出作业](https://github.com/songloft-org/songloft/actions/runs/46838205746/attempts/2)通过，[Pages](https://github.com/songloft-org/songloft/actions/runs/46838205659/attempts/2)重新部署成功。Seen 1× (2026-12-02)。
+
+### Android Bundle 要复用 Gradle 依赖缓存
+
+- 主仓库 `6655258` 的 [Android Bundle 作业](https://github.com/songloft-org/songloft/actions/runs/46838205746/job/143345378899)解析 Gradle classpath 时，Maven Central 对多项依赖返回 HTTP 429。使用同一 Lynx 提交 `b4b2bac3` 的[独立客户端作业](https://github.com/songloft-org/songloft-player-lynx/actions/runs/46847852029/job/143346297743)恢复了默认分支的 Gradle 依赖缓存，并完成 APK 构建和原生单测。
+- 在主仓库 Android 矩阵中同样使用 `gradle/actions/setup-gradle`，减少每次构建重新下载依赖的请求。`138c886` 的[首次构建](https://github.com/songloft-org/songloft/actions/runs/46849806339/job/143366679739)从空缓存开始，完成 APK 上传并保存了 Gradle 依赖。[整轮 Release](https://github.com/songloft-org/songloft/actions/runs/46849806339/attempts/2)在单独重跑因 runner 容量取消的 iOS 作业后通过，已发布的 `version.json` 也指向 `138c886`。
+- `b2ed5d7` 的 [Flutter Android Bundle](https://github.com/songloft-org/songloft/actions/runs/47016702684/job/143951952899)已正常加载 Java 17，但两次解析 Gradle classpath 都因 Maven Central 返回 HTTP 429 失败。Flutter 作业也使用 `gradle/actions/setup-gradle`，在清理 Go 编译缓存后、APK 构建前恢复依赖缓存。Flutter 作业的远端缓存保存和恢复待验证。Seen 2× (2026-12-02、2026-12-03)。
+
+### 插件商店代理要覆盖默认继承和显式直连
+
+- 范围是插件商店刷新 API，主仓库基线 `9471356`。保存 GitHub 代理后，旧版 API 仍以直连方式处理省略 `github_proxy` 的请求，单源和全部源回归均失败。[songloft-org/songloft-plugin-registry#21](https://github.com/songloft-org/songloft-plugin-registry/pull/21#issuecomment-7336993532)
+- 省略字段时读取保存值，显式空字符串走 GitHub 直连，显式非空字符串覆盖设置。用临时 SQLite 和本地 HTTP 夹具断言实际请求目标，同时覆盖私有源携带自身 Token 直连和镜像请求无认证头。Seen 1× (2026-12-02)。
+
+### 文档截图要核对实际布局和图片解码
+
+- 范围：Lynx Web 文档截图，主仓库基线 `32105a6`，Lynx `b4c42b02`。
+- 证据：Browserless 的页面初始化把手机视口临时改成 800px。首张首页图虽然是 780 × 1688，仍显示桌面侧栏。FFmpeg 的 WebP muxer 向不可 seek 的 stdout 写入时，还产生了部分 RIFF 长度为 0 的文件，FFprobe 能读尺寸，Pillow 解码失败。
+- 做法：通过 CDP 直连无头 Chrome，等 Lynx 的 `data-breakpoint` 与目标视口一致后再截图。FFmpeg 用 `image2pipe` 直接输出编码帧，并逐张解码验证尺寸与内容。
+- Seen 1× (2026-12-01)。
+
+### Flutter Windows 依赖校验失败时核对下载结果
+
+- 范围：主仓库 Flutter Windows Bundle，后端提交 `a313ac9`，Flutter 子模块 `169eb67`，Flutter SDK 3.44.6。
+- [失败作业](https://github.com/songloft-org/songloft/actions/runs/46591178105/job/142450637710)的 Go 编译与 3 项 WebView 测试通过。`media_kit_libs_windows_video` 1.0.11 在 CMake 配置时下载 `ANGLE.7z`，随后报告 MD5 校验失败。上游 CMake 没有读取下载状态。本地用同一函数校验未完整下载的文件，得到相同错误。通过 GitHub Releases API 取得完整的 v1.0.1 文件后，原函数替换了损坏副本并通过校验。
+- 排查时核对固定下载地址、下载状态和文件摘要，再对照使用相同工作流、Flutter 子模块与 SDK 的构建。[此前作业](https://github.com/songloft-org/songloft/actions/runs/46567047355/job/142370050981)和 [`32105a6` 的作业](https://github.com/songloft-org/songloft/actions/runs/46591882757/job/142457462692)均上传了 Windows ZIP。保留摘要校验，原失败作业的下载状态未知。
+- Seen 1× (2026-12-01)。
+
+### Docker 版本排查要检查实际运行的二进制
+
+- 范围：[songloft-org/songloft#603](https://github.com/songloft-org/songloft/issues/603)，发布镜像 `v2.13.13`（`57a9f6b`），修复工作树基于 `1b802a5`。
+- 证据：Docker 实际执行 `/app/data/songloft`。旧入口脚本把 `v2.13.13` 的主版本解析为 0，保留了无前缀的 `2.8.2`。Linux amd64 Docker 使用发布镜像与按报告版本信息重建的旧后端复现，并确认修复后 HTTP 与实际进程的 CLI 版本、Git 提交和构建时间一致。
+- 规则：排查时分别检查镜像底包、数据卷可执行文件和 HTTP 返回值。正式版逐段排序前统一去掉可选的 `v` 前缀，回归同时覆盖替换旧版本、保留同版本和保留更高版本。
+- Seen 1× (2026-11-30)。
+
+### 目录整理要区分请求与预览响应的路径基准
+
+- 范围：目录整理 API 和插件调用方。报告者在 `v2.13.13` 恢复运行后确认相对路径的预览与执行均成功，并报告插件执行前需转换预览路径。[songloft-org/songloft#602](https://github.com/songloft-org/songloft/issues/602#issuecomment-7300540337)
+- 规则：预览响应的 `new_path` 已包含曲库根目录。执行时沿用预览请求中的 `target_path`，如 `Artist/Album/Track.flac`。[歌曲 API](docs/repowiki/API%20接口参考/歌曲%20API.md#5-文件整理)
+- Seen 1× (2026-12-01)。
+
 ### 审查同一文件的所有标签写回入口
 
 - 范围：[songloft-org/songloft#596](https://github.com/songloft-org/songloft/issues/596)，主仓库基线 `3b800e4`，标签库基线 `146a98e`。
@@ -77,7 +242,7 @@
 ### JSPLUG-003：插件宿主基础 URL 需要携带部署路径
 
 - 范围：JS 插件宿主桥接，[songloft-org/songloft-plugin-miot#149](https://github.com/songloft-org/songloft-plugin-miot/issues/149)，后端修复基线 `4e90470`。
-- 证据：Linux amd64 上，Songloft v2.13.12（`8c014b3`）与 MIoT v2026.11.20.1 在 `/songloft` 部署下，浏览器打开及刷新智能音箱页均触发未带部署路径的 `/api/v1/songs/stats` 并返回 404。
+- 证据：Linux amd64 上，Songloft v2.13.12（`8c014b3`）与 智能音箱插件 v2026.11.20.1 在 `/songloft` 部署下，浏览器打开及刷新智能音箱页均触发未带部署路径的 `/api/v1/songs/stats` 并返回 404。
 - 正确示例：将路由使用的 `BasePath` 传入桥接处理器。`getHostUrl()` 和 `getNetworkAddresses()` 使用同一个基础 URL 构造函数，使插件能直接追加 `/api/v1/…`。回归同时覆盖根路径、单级及多级子路径和动态监听端口。
 - 验证：旧实现未通过两组子路径回归，修复后 `make check`、定向 race 检查、三种路径的实际插件 HTTP 请求均通过。Docker Chrome 首次打开及刷新时均成功显示歌单控件，插件响应包含「全部歌曲」。真实音箱播放待验收。
 - Seen 1× (2026-11-20)。状态：后端本地未提交修复。
@@ -101,7 +266,7 @@
 ### RADIO-001：电台入口的 URL 后缀可能与实际媒体容器不同
 
 - 范围：[songloft-org/songloft#578](https://github.com/songloft-org/songloft/issues/578)，电台播放 URL 与服务端音轨提取，基线 `81204e279428db3565f4c33df176a76f7fbf4514`。
-- 证据：咪咕数字路径经两次重定向返回 HLS 主播放列表，媒体分片含 HEVC 与 AAC。基线的 HTTP 添加响应给出 `/play`，客户端据此选择渐进式播放。新实现的 HLS 模式给出 `/play.m3u8`，经实际代理取得的分片可解码 HEVC 帧，同一电台改为仅音频后输出单轨 MP3。日志在 `/tmp/songloft-578.jCp7cj/{baseline,live}.log`。
+- 证据：数字路径的直播地址经两次重定向返回 HLS 主播放列表，媒体分片含 HEVC 与 AAC。基线的 HTTP 添加响应给出 `/play`，客户端据此选择渐进式播放。新实现的 HLS 模式给出 `/play.m3u8`，经实际代理取得的分片可解码 HEVC 帧，同一电台改为仅音频后输出单轨 MP3。日志在 `/tmp/songloft-578.jCp7cj/{baseline,live}.log`。
 - 规则与示例：在电台数据中保存用户声明的播放模式，原始入口地址保留重定向行为。向客户端输出与最终响应类型一致的播放路径。音频提取复用有地址校验的[直播拉流网关](docs/pitfalls.md#hls-proxy)。
 - Seen 1× (2026-11-18)。
 
@@ -112,6 +277,8 @@
 - 规则与示例：保存源封装并返回明确的播放路径。仅由正在播放且需要兼容输出的客户端创建 HLS 会话，播放取消时回收，普通断流保留原路径重试。浏览器直放时同一个媒体元素负责普通播放和全屏，验证同时检查播放时间、解码帧数及上游请求次数。
 - 后续路径校验回归（基线 `00162dd`）：HTTP-FLV 电台通过 `/play.m3u8` 的 GET／HEAD 均返回 200，且错误的带后缀路径会取消原有播放。两个后缀都在联系上游或激活播放会话前校验电台模式，验证同时检查 404、上游请求次数和原播放上下文。 [#579 后续报告](https://github.com/songloft-org/songloft/issues/579#issuecomment-7082650501)
 - 自动模式的探测必须在给播放器发地址之前完成。用无后缀 FLV 及经 `.php` 跳转的 HLS 夹具验证添加、换源和显式切回自动模式均生成正确的后缀。手选模式和探测结果分开保存，旧源的探测结果不能回写到新源。
+- 批量切回自动的复测（2026-12-04，`9438eb04`）：十条各延迟约 1.65 秒的源逐台均成功，旧的整批 3 秒预算只识别四条。每条从取得并发名额时计时，客户端按批量大小设置超时。保留同一地址上次的识别结果时，也要更新 SQLite 触发器。候选后端通过实际 HTTP 请求识别了十条受控源和 Issue 中的四条公开源。
+- 同轮审核：三个八台批次共用探测名额时，旧流程全部超时，每批只识别四台，模式已全部写入。先探测，再同事务保存模式和识别结果，提交前核对电台快照。只接纳一个需要探测的批次。复测一批完成，另两批快速返回 503 且保留原数据。定向回归同时覆盖请求取消和探测期间手动修改。
 - Seen 1× (2026-11-19)。
 
 ### RADIO-003：FLV 直播续流要重新访问电台入口
@@ -129,7 +296,7 @@
 - 范围：Electron 与系统 WebView 的 Lynx 插件回退页，[songloft-org/songloft-plugin-miot#143](https://github.com/songloft-org/songloft-plugin-miot/issues/143)，服务端基线 `b6719811adbf56737ec08f45ec2bcfb636aa209a`。
 - 证据：[桌面修复](https://github.com/songloft-org/songloft-desktop/commit/502688952fe0198d9e78dc7acc2c6716f9dde9d2) 记录旧的无版本 shim 曾被缓存一年，且旧脚本不会设置 Lynx bundle 地址。隔离旧 Go 路由后，回归用例因回退页仍使用固定地址而失败。
 - 规则与正确示例：在服务回退 HTML 时直接改写工具链生成的 shim 引用，按嵌入内容版本化 shim 和桥接模块。插件生成自己的 bundle URL，宿主读取声明即可。浏览器尚有旧的不可变缓存时，单独更改旧 URL 的响应头无法使浏览器请求该 URL。
-- 验证：Docker Chrome 先命中旧 shim 的不可变缓存夹具，再打开子路径部署的 MIoT 正式包，三个新资源和插件 API 均返回 200。证据位于 `/tmp/songloft-lynx-cache-1yoKQ2/`。Electron 应用和原生 Lynx frame 未实测。
+- 验证：Docker Chrome 先命中旧 shim 的不可变缓存夹具，再打开子路径部署的 正式版智能音箱插件，三个新资源和插件 API 均返回 200。证据位于 `/tmp/songloft-lynx-cache-1yoKQ2/`。Electron 应用和原生 Lynx frame 未实测。
 - Seen 1× (2026-11-18)。
 
 ### SCAN-EXCLUDE-001：排除扫描与排除自动歌单要分开解释
@@ -207,7 +374,7 @@
 - 范围：外链下载、流式代理落盘、远程缓存命中与插件换源；songloft-org/songloft#570，基线 `6b3f38c923cf15358a1e7156c6290cac9d43b8c2`。
 - 证据：HTTP 200 + 有效音频格式不能证明拿到了整曲；真实 10 秒 MP3 在旧逻辑 overlay 中经 200 / 206 两路持久化，播放接口还会通过 `song.CachePath` 直接返回旧提示音。恢复旧旁路后 13 个子场景失败，正常音频对照通过。
 - 规则与 Done right：在统一移动入口调用现有 `source.Validate`；命中时校验，失败淘汰原文件及衍生文件并清理数据库路径。记忆技术参数须绑定文件身份、大小和修改时间，每次仍应用当前阈值与预期时长；取消不能当成坏文件。插件校验失败上报健康度并触发现有去重换源。真实 SQLite、HTTP、备用源写回及三轮 race 检查通过，详见[验证记录](docs/issue-570-verification.md)。
-- 边界：后台整首校验不能撤回首播已传出的提示音；纯外链无跨插件候选，所有源失败时的播放器重试另行处理。macOS/OrbStack arm64、真实网易音源和小米音箱 Not run。
+- 边界：后台整首校验不能撤回首播已传出的提示音；纯外链无跨插件候选，所有源失败时的播放器重试另行处理。macOS/OrbStack arm64、真实第三方音源和智能音箱 Not run。
 - Seen 1× (2026-11-15)。状态：本地修复与验证完成；提交、CI 与版本可用性以 #570 的交付回复为准。
 
 ### CACHE-002 同曲的全量回源共用任务，按码率查找派生文件
@@ -281,13 +448,19 @@
 - Done right：旧解析器的隔离 Go overlay 使新增解析与真实 SQLite 入库回归失败，修复后通过；实际临时后端 HTTP 扫描与重新导入核对全部 16 首曲目。最终对象、命令、日志和边界见 [验证记录](docs/issue-554.md)。
 - Seen 1× (2026-11-03)。状态：本地修复与验证，未提交、推送或发布。
 
+### CUE-002：跨文件曲目归属以新文件中的 INDEX 01 为准
+
+- 范围：多文件 CUE 扫描，songloft-org/songloft#625。合并版 `a7d39ef` 将缺少 `INDEX 01` 的曲目移到下一文件。通过 HTTP 扫描两份生成的 FLAC 后，两首都指向第二个文件，第一首时长为零。
+- 规则与验证：只在新 `FILE` 块的下一个 `TRACK`、`FILE` 或文件结束之前找到可解析的 `INDEX 01` 时间戳时跨文件归属。三种边界和损坏时间戳的用例在合并版失败、修复后通过。HTTP 扫描和 SQLite 核对覆盖缺索引或时间戳损坏的旧 CUE、EAC 将 pregap 附在上一文件末尾的 CUE 和标准单文件 CUE。Seen 1× (2026-12-07)。
+
 ### DOC-001：仓库中存在的相对链接不一定是文档站路由
 
 - 范围：主仓库 VitePress 文档引用子仓库验证记录，songloft-org/songloft#550；提交 `24b05df18c03630968fd0aead904d1f68a349809`。
 - 证据：[Pages CI](https://github.com/songloft-org/songloft/actions/runs/41391858600) 报 4 个死链接。`../clients/...` 文件虽然在工作区存在，目标却不在 VitePress 文档根下，也未列入同步清单。
 - 规则与修复：跨到未同步的子仓库文档时使用固定提交的 GitHub 源码链接；文件存在性检查不能替代完整文档构建，不关闭死链接校验。
 - Done right：中英四个链接改为已推送子提交；执行 `npm run docs:build` 验证，日志 `/tmp/songloft-550-delivery-docs.log`；最终本地和 CI 结果以本批交付记录为准。
-- Seen 1× (2026-11-02)。状态：文档链接修正，不改变排序代码。
+- 根 README 的飞牛打包说明也受此约束。`9058e8b` 的两种语言 README 相对引用 `integrations/fnos/`，同步后的快速开始页出现死链接。给未同步到站内的打包指南使用对应语言的 GitHub 链接，并验证两个生成页面。 [Pages CI](https://github.com/songloft-org/songloft/actions/runs/47484138377)
+- Seen 2× (2026-11-02、2026-12-05)。
 
 ### PLAYLIST-002：内置身份保护不能禁止成员排序
 
@@ -476,9 +649,9 @@
 ### LYNX-001：原生插件迁移必须验证完整 Web 回退链路
 
 - 范围：Lynx SDK、工具链生成入口、服务端公共资源；主仓库基线 `4df1e97b3a7874d08d1d74ce799baa9295b512b4`。
-- 证据：2026-11-15 bili 迁移中，原生/Web bundle 构建通过，但真实 Chromium 121 回退页因插件 `<base>`、相对 Worker 地址、缺失桥接模块及 COEP 下 srcdoc 初始化停滞而空白。去除回退页 COEP 的隔离对比能加载 bundle 并执行真实插件 API；记录见插件 `VERIFICATION.md` 与 `/tmp/songloft-bili-verification/`。
+- 证据：2026-11-15 媒体插件迁移中，原生/Web bundle 构建通过，但真实 Chromium 121 回退页因插件 `<base>`、相对 Worker 地址、缺失桥接模块及 COEP 下 srcdoc 初始化停滞而空白。去除回退页 COEP 的隔离对比能加载 bundle 并执行真实插件 API；记录见插件 `VERIFICATION.md`。
 - 规则与 Done right：先安装桥接再加载绝对 bundle 地址；模块由公共资源端点提供，资源路径包含部署子路径，无版本桥接资源不得 immutable 缓存。原生 frame 和 HTML 回退分别验证渲染、真实 GET/POST 与持久化，不能仅依据编译通过。普通 WebView 保留 COEP；Lynx HTML 回退例外及隔离宿主跨源嵌入限制明确写入插件指南。
-- Seen 1× (2026-11-15)。状态：本次工作树修复，未提交/发布；Flutter 真机及真实 B 站账号导入/下载未验。
+- Seen 1× (2026-11-15)。状态：本次工作树修复，未提交/发布；Flutter 真机及真实第三方账号导入/下载未验。
 
 ### BACKEND-001：父进程退出清理必须等待 HTTP listener 注册
 
@@ -487,6 +660,20 @@
 - 规则与修复：父管道应在应用初始化前开始读取，但退出清理必须等 HTTP Server 注册 listener 并进入 `Accept` 后再执行。新增 `StartWithReady` 与 `readyListener` 将就绪信号放在 Server 已追踪 listener 的边界；通用 `Start` 保持原契约。
 - Done right：本次 Go 源已 `gofmt`，可在源码中检查 EOF → ready callback → `Shutdown` 顺序。Not run：Go 测试、构建、宿主崩溃/启动竞态进程验收。
 - Seen 1× (2026-11-18)。状态：经验，跨平台进程验证待最终验收。
+
+### SSE 写入截止时间需要在每帧发送后清除
+
+- 范围：Go SSE 响应，见 songloft-org/songloft#600，主仓库基线 `a0849e5`。
+- 证据：2026-11-30，本地真实 HTTP 联调中，10 秒写入截止时间持续到 15 秒凭证复验。撤销令牌后返回时，HTTP/1.1 连接无法写出结束分块，客户端收到 `IncompleteRead`。
+- 修复与 Done right：每帧写入并 Flush 后清除截止时间。重建 lite 后端，从永久访问 Token 建立 SSE，撤销后在下一次复验收到正常 EOF。
+- Seen 1× (2026-11-30)。状态：已在本次工作树修复并复测。
+
+### AUTH-002：跨服务器异步清理使用已发送请求的凭证
+
+- 范围：Lynx 媒体设备会话和共享认证请求，songloft-org/songloft#600。
+- 审查发现：服务器切换会先更新本地凭证，再更新 API 地址。旧注册成功响应可能在这段时间返回，使用全局凭证缓存会把新服务器的 Token 送往旧服务器。
+- 修复与验证：切换开始时暂停绑定会话的请求，清理复用注册实际发出的认证头。回归用例在注册与刷新返回前切换服务器，分别验证清理目的地及新服务器凭证。
+- Seen 1× (2026-11-30)。状态：本次工作树已修复。
 
 ## 条目格式
 
@@ -499,3 +686,12 @@ Done right：正确示例及证据；没有时写待补
 Seen N× (YYYY-MM-DD, YYYY-MM-DD)
 状态：经验 / 升级候选 / 已升级（规范位置）
 ```
+
+### DOWNLOAD-001：自动下载必须用回填后的最新歌曲记录匹配格式
+
+- 范围：JS 插件 `songs.setAutoDownload` / 缓存完成自动下载 / `internal/services.GetOrTranscode`，`feat/auto-download-convert-rules` 基线 `3829f98`。
+- 证据：2026-12-02 真实 ffmpeg + SQLite 验证发现：缓存完成回调先回填 `song.Format=mov`，但 `TryAutoDownload` 仍用回填前快照匹配，只存音源 ID 的歌曲直接落成 `.mov`；转码排队耗尽回调 60s 后原格式文件已写出、写库同时超时，歌曲仍是 `remote`；`mp4→m4a` 被 `NormalizeFormat` 视为同格式，带视频轨的 `.mp4` 原样落盘。
+- 修复：`Download` 读取最新歌曲记录后再匹配 `convert_rules`；转码与写库各自使用脱离回调期限的独立预算；请求 m4a 时用 ffprobe 实探真实视频轨并强制转码为纯音频；写库失败时删除本次写出的文件。
+- Done right：`song_downloader_test.go` 用真实 ffmpeg/ffprobe + `:memory:` SQLite 覆盖首次回填、转码超时、旧插件省略 `convert_rules`、mp4→m4a 纯音频；首次回填与 mp4 用例在旧实现下分别落成 `.mov` / `.mp4`，修复后通过。
+- 同日复核 #605 / #606：已有刷新任务时回填可以提前返回，规则应以缓存文件扩展名兜底。原生探测桥需输出帧数和帧率，以区分连续 MJPEG 与封面。显式 M4A 下载同时核对落盘扩展名、音频流和数据库视频标记，并发同名下载须独占创建目标后才能在失败时删除。
+- Seen 1× (2026-12-02)。
