@@ -10,7 +10,7 @@ services:
     volumes:
       - /volume1/music:/app/music                  # 曲库共享（\\10.10.10.2\music）
       - /volume2/docker/songloft/data:/app/data    # DB + JS 插件 + 封面缓存
-    restart: unless-stopped
+    restart: always
     environment:
       - DB_PATH=/app/data/songloft.db
       - MUSIC_DIR=/app/music

@@ -1,5 +1,14 @@
 # AGENTS.md
 
+> **Tier**: L0 instruction (repo-level authority, read by every agent every turn) ｜ **Source of truth**: this file (repo root)
+> **Global rules**: `dev: agent/pi/AGENTS.md` (shared by 7 agents) ｜ **Doc discipline**: `dev: docs/doc-discipline.md` (global master)
+> **Status**: current ｜ **Updated**: 2026-12-13
+> Path convention: `ws:` = this repo root; `dev:` = `/mnt/d/_work/dev`; `repos:` = `/mnt/d/_work/repos`.
+> **Never modify upstream docs**: this file = `songloft-org/songloft` upstream body + **fork-side pointer blocks** (controlled exception, see `docs/adr/0001-upstream-doc-fork-divergence.md`). **Do not rewrite upstream body semantics**; fork-side authoritative content lives in fork-owned paths (`docs/agents/` · `docs/plan/` · `docs/adr/`); this file only routes.
+> **Fork-side doc index**: `docs/agents/README.md` (L2). Adding / renaming / moving a fork-side doc → update that index and this file in the same batch; no pointer reach = does not exist.
+> Bilingual sync rules: see "Documentation Conventions (Hard Rules)" below; fork-side pointer blocks are mirrored in `AGENTS.md`.
+> **Never reference files under `dev: handoff/`** (that directory is outside the doc system and changes at any time).
+
 This is Songloft's AI development entry point: shared hard rules, common commands, and task navigation, with business details loaded on demand. Code is the source of truth for directories, dependencies, APIs, and schemas. Before editing, read applicable `LESSONS.md` entries, local submodule instructions, and relevant sections from the [business-constraint index](#business-constraints) below. See the [Chinese version](AGENTS.md).
 
 ## Documentation Map
@@ -13,6 +22,8 @@ This is Songloft's AI development entry point: shared hard rules, common command
 | API response format / Swagger UI | [docs/en/api_response.md](docs/en/api_response.md) / `/swagger/index.html` in dev mode |
 | Frontend gotchas / UI verification | [docs/en/frontend_gotchas.md](docs/en/frontend_gotchas.md) |
 | Docs site maintenance | [docs/en/development.md](docs/en/development.md) |
+| Backlog / follow-ups | Three-repo joint index `repos: open-xiaoai/docs/plan/pending-followups.md` **SL section** (this repo: SL-001 DLNA lyrics not following; details under `repos: open-xiaoai/docs/plan/pending-followups/`). The former `docs/plan/dlna-lyrics-follow.md` is now a tombstone |
+| Deployment and ecosystem integration | [Songloft deployment status and ecosystem integration (2026-10-28)](docs/plan/songloft-deployment-and-integration-20261028.md) (NAS deployment, musicdl/bridge interaction and gaps) |
 | JS plugins / plugin registry | [Plugin development guide](docs/en/js-plugin-development-guide.md), [Plugin registry authoring](docs/en/plugin_registry.md), `plugins/toolchain/README.md` |
 
 ---
@@ -220,3 +231,26 @@ Issues and specs live as markdown under `.scratch/<feature>/`, committed with th
 ### Domain docs
 
 single-context: `GLOSSARY.md` at the repo root plus `docs/adr/`; skip silently when absent. See `docs/agents/domain.md`.
+
+## Deployment Single Source of Truth (Hard Rule, 2026-11-21)
+
+- **The repository is the only authority**: the NAS `docker-compose.yml` shape is defined by `deploy/nas/docker-compose.yml`; a config line on the NAS that the repo does not have = **drift** → write it back to the repo first, then deploy (credentials only as `${VAR}` references, values live in the NAS `.env`).
+- **Deployment scripts are repo-authoritative too**: run `deploy/nas/preflight.sh` before deploying (drift + required-key check); non-zero aborts. Scripts must not depend on tuning that is not committed.
+- Known required `.env` keys: `ADMIN_PASSWORD`, `KWQQ_SERVICE_TOKEN`, `BRIDGE_MUSIC_TOKEN` (key names registered in `deploy/nas/.env.example`).
+
+## Fork-side Documentation System (fork-owned)
+
+Almost everything under `docs/` is **upstream** (including the bilingual `docs/en/` set and the hand-written `docs/repowiki/`): **do not modify, pull often**. Only the files below are fork-owned; the index source of truth is `docs/agents/README.md`.
+
+| Path | Tier | Notes |
+|---|---|---|
+| `docs/agents/` | L0 meta + L2 index | `issue-tracker.md` · `domain.md` · `README.md` (fork-side doc index) |
+| `docs/managed-playback.md` | L1 authority | Managed-playback service contract (this repo owns: current-item preparation, fixed representation and ticketed media service, listening events, BFF handoff state machine, ingest; **LX06 queue and command arbitration belong to bridge — no second queue here**). Cross-project master spec = `repos: open-xiaoai/.scratch/music-voice-managed-playback/spec.md` |
+| `docs/plan/songloft-deployment-and-integration-20261028.md` | L3 plan | NAS deployment status and ecosystem integration survey (interaction and gaps with musicdl / open-xiaoai) |
+| `docs/plan/dlna-lyrics-follow.md` | Tombstone | Moved to `repos: open-xiaoai/docs/plan/pending-followups/` (SL-001); **do not judge current state from it** |
+| `docs/adr/` | L1 authority | `0001-upstream-doc-fork-divergence.md` (upstream-doc fork divergence register; re-run its diff table after every upstream sync) |
+| `docs/design/*.html` | L6 generated | Design mockups (library-search-consolidation · vinyl-groove-palette-options · vinyl-kugou-concept · vinyl-rotation-comparison) |
+| `.scratch/` | Task layer | spec / issues (all git-tracked) |
+
+**Cross-repo backlog**: this repo's open items live in `repos: open-xiaoai/docs/plan/pending-followups.md` **SL section**, one file per item under `pending-followups/`.
+**No `GLOSSARY.md` at the repo root**: the single-context convention in `docs/agents/domain.md` is silently skipped when the file is absent.

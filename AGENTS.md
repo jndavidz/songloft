@@ -1,5 +1,14 @@
 # AGENTS.md
 
+> **分级**：L0 指令（仓级权威 · agent 每轮必读）｜**真源**：本文件（仓根）
+> **全局规则**：`dev: agent/pi/AGENTS.md`（7 个 agent 共用）｜**文档纪律**：`dev: docs/doc-discipline.md`（全局主本）
+> **状态**：现行｜**更新**：2026-12-13
+> 路径约定：`ws:` = 本仓根；`dev:` / `repos:` = 全局 AGENTS.md「环境基线」定义的工作区 / 仓库区根。
+> **上游文档不改**：本文件 = `songloft-org/songloft` 上游正文 + **fork 侧指针块**（受控例外，判据见 `docs/adr/0001-upstream-doc-fork-divergence.md`）。**不得改写上游正文语义**；fork 侧仓级权威内容写在自研路径（`docs/agents/` · `docs/plan/` · `docs/adr/`），本文件只做路由。
+> **自研文档索引**：`docs/agents/README.md`（L2）。新增 / 改名 / 迁移自研文档 → 同批更新该索引与本文件；无 pointer 触达 = 不存在。
+> 中英双语同步要求见下文「文档规范（铁律）」；fork 侧指针块同步 `AGENTS.en.md`。
+> **不得引用 `dev: handoff/` 下任何文件**（该目录不入文档体系，随时删增）。
+
 本文件是 Songloft 的 AI 开发入口：通用铁律、常用命令与任务导航，业务细节按需读取。目录、依赖、API 和表结构以代码为事实来源；修改前先读适用的 `LESSONS.md`、子模块本地规范及文末[业务约束索引](#business-constraints)。英文版见 [AGENTS.en.md](AGENTS.en.md)。
 
 ## 文档导航
@@ -228,3 +237,20 @@ single-context：仓库根 `GLOSSARY.md` + `docs/adr/`；不存在时静默跳�
 - **代码库是唯一权威**：NAS 的 `docker-compose.yml` 形态以 `deploy/nas/docker-compose.yml` 为准；NAS 出现仓库没有的配置行 = 漂移，先回写仓库再部署（凭据只写 `${VAR}` 引用，值进 NAS `.env`）。
 - **部署脚本以仓库为唯一权威**：部署前跑 `deploy/nas/preflight.sh`（漂移 + 必填键检查），非零即中止；脚本不得依赖 NAS 上未入库的调优。
 - 已知必填 `.env` 键：`ADMIN_PASSWORD`、`KWQQ_SERVICE_TOKEN`、`BRIDGE_MUSIC_TOKEN`（键名登记在 `deploy/nas/.env.example`）。
+
+## fork 侧文档体系（自研）
+
+本仓 `docs/` **绝大多数是上游文档**（含 `docs/en/` 双语版与 `docs/repowiki/` 手工文档）：**不改、常拉取**。自研文档只有下列几篇，索引真源 = `docs/agents/README.md`。
+
+| 分区 | 分级 | 说明 |
+|---|---|---|
+| `docs/agents/` | L0 元文档 + L2 索引 | `issue-tracker.md` · `domain.md` · `README.md`（自研文档总索引） |
+| `docs/managed-playback.md` | L1 权威 | 托管播放服务契约（本仓责任区：当前项准备 / 票据化媒体服务 / 听音事件 / BFF 交接状态机 / ingest；**LX06 队列与命令仲裁归 bridge，本仓不建第二队列**）。跨项目主 spec = `repos: open-xiaoai/.scratch/music-voice-managed-playback/spec.md` |
+| `docs/plan/songloft-deployment-and-integration-20261028.md` | L3 计划 | NAS 部署现状与生态集成调查（与 musicdl / open-xiaoai 的交互与缺口） |
+| `docs/plan/dlna-lyrics-follow.md` | 墓碑 | 已迁至 `repos: open-xiaoai/docs/plan/pending-followups/`（SL-001），**勿据其判断现状** |
+| `docs/adr/` | L1 权威 | `0001-upstream-doc-fork-divergence.md`（上游文档 fork 分歧登记；每次上游同步后重跑其差异表） |
+| `docs/design/*.html` | L6 生成 | 设计稿（library-search-consolidation · vinyl-groove-palette-options · vinyl-kugou-concept · vinyl-rotation-comparison） |
+| `.scratch/` | 任务层 | spec / issues（全部 git 追踪） |
+
+**跨仓活项**：本仓待办统一在 `repos: open-xiaoai/docs/plan/pending-followups.md` **SL 区**，详情一条一文件在同目录 `pending-followups/`。
+**仓根无 `GLOSSARY.md`**：`docs/agents/domain.md` 的 single-context 约定在无该文件时静默跳过。
