@@ -52,7 +52,7 @@
 
 | 位置 | 现象 | 处置 |
 |---|---|---|
-| `AGENTS.md`「构建与部署」节里指向 `docs/quick-start.md` 的「快速开始」链接 | 目标在本仓与上游树都不存在（该页由根 `README` 生成、未入库） | 按「不改上游正文语义」不修；登记在 `dev: scripts/check/known-rot.txt`，门禁据此豁免这一条，不掩盖其余检查 |
+| `AGENTS.md`「构建与部署」节里指向 `docs/quick-start.md` 的「快速开始」链接 | 目标在本仓与上游树都不存在（该页由根 `README` 生成、未入库） | 按「不改上游正文语义」不修；登记在 `repos: dual-pc-infra/check/known-rot.txt`，门禁据此豁免这一条，不掩盖其余检查 |
 
 ## 同步策略
 
