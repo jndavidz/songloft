@@ -1,7 +1,7 @@
 # songloft 自研文档索引
 
-> **分级**：L2 索引（fork 侧自研文档唯一入口）｜**更新**：2026-12-13
-> 本仓 `docs/` **绝大多数是上游文档**（`songloft-org/songloft`）：`docs/*.md` 37 篇 · `docs/en/*.md` 36 篇 · `docs/repowiki/` 33 篇 —— **不改、常拉取**。
+> **分级**：L2 索引（fork 侧自研文档唯一入口）｜**状态**：现行｜**更新**：2026-12-15
+> 本仓 `docs/` **绝大多数是上游文档**（`songloft-org/songloft`）：`docs/*.md` · `docs/en/*.md` · `docs/repowiki/` —— **不改、常拉取**。
 > 本索引只登记 **fork 侧自研文档**。分级口径见 `dev: docs/doc-discipline.md`（全局主本）。
 > **新增 / 改名 / 迁移自研文档 → 同批更新本索引与仓根 `AGENTS.md`**；无 pointer 触达 = 不存在。
 > 双语例外（有意为之）：`docs/agents/` 与 `docs/plan/` 下的 fork 侧文档**只维护中文版**，不建 `docs/en/` 对应文件。
@@ -16,7 +16,7 @@
 | [../plan/songloft-deployment-and-integration-20261028.md](../plan/songloft-deployment-and-integration-20261028.md) | L3 计划 | NAS 部署现状与生态集成调查：与 musicdl（kwqq-api）、open-xiaoai（bridge + LX06）的交互关系、能力面与缺口 | 2026-10-28 基线；**结论为该时点取证，现状以代码与 NAS 实测为准** |
 | [../plan/dlna-lyrics-follow.md](../plan/dlna-lyrics-follow.md) | 墓碑 | 🪦 已迁至 `repos: open-xiaoai/docs/plan/pending-followups/SL-001-dlna-lyrics-follow.md` | **勿据其判断现状** |
 | [../adr/0001-upstream-doc-fork-divergence.md](../adr/0001-upstream-doc-fork-divergence.md) | L1 权威 | 上游文档 fork 分歧登记：9 个被改上游文件的逐个判定 + `AGENTS.md` / `AGENTS.en.md` 受控例外条款 + 同步策略 | 已定案（2026-12-13）；**每次上游同步后重跑其差异表**，新增被改上游文件必须登记 |
-| `../design/*.html`（4 篇） | L6 生成 | 设计稿：`library-search-consolidation` · `vinyl-groove-palette-options` · `vinyl-kugou-concept` · `vinyl-rotation-comparison` | 静态产物，无索引必要 |
+| `../design/*.html` | L6 生成 | 设计稿：`library-search-consolidation` · `vinyl-groove-palette-options` · `vinyl-kugou-concept` · `vinyl-rotation-comparison` | 静态产物，无索引必要 |
 
 ## 归属判定（怎么区分上游 / 自研）
 
