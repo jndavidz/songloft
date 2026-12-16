@@ -222,16 +222,6 @@ cd clients/player && flutter run -d chrome --dart-define=DEPLOY_MODE=embedded
 
 ---
 
-## Agent skills
-
-### Issue tracker
-
-Issues 与 specs 以 markdown 存放于 `.scratch/<feature>/`，随仓库提交。See `docs/agents/issue-tracker.md`.
-
-### Domain docs
-
-single-context：仓库根 `GLOSSARY.md` + `docs/adr/`；不存在时静默跳过。See `docs/agents/domain.md`.
-
 ## 部署唯一权威（铁律，2026-11-21）
 
 - **代码库是唯一权威**：NAS 的 `docker-compose.yml` 形态以 `deploy/nas/docker-compose.yml` 为准；NAS 出现仓库没有的配置行 = 漂移，先回写仓库再部署（凭据只写 `${VAR}` 引用，值进 NAS `.env`）。
@@ -244,7 +234,7 @@ single-context：仓库根 `GLOSSARY.md` + `docs/adr/`；不存在时静默跳�
 
 | 分区 | 分级 | 说明 |
 |---|---|---|
-| `docs/agents/` | L0 元文档 + L2 索引 | `issue-tracker.md` · `domain.md` · `README.md`（自研文档总索引） |
+| `docs/agents/README.md` | L2 索引 | 自研文档总索引 |
 | `docs/managed-playback.md` | L1 权威 | 托管播放服务契约（本仓责任区：当前项准备 / 票据化媒体服务 / 听音事件 / BFF 交接状态机 / ingest；**LX06 队列与命令仲裁归 bridge，本仓不建第二队列**）。跨项目主 spec = `repos: open-xiaoai/.scratch/music-voice-managed-playback/spec.md` |
 | `docs/plan/songloft-deployment-and-integration-20261028.md` | L3 计划 | NAS 部署现状与生态集成调查（与 musicdl / open-xiaoai 的交互与缺口） |
 | `docs/plan/dlna-lyrics-follow.md` | 墓碑 | 已迁至 `repos: open-xiaoai/docs/plan/pending-followups/`（SL-001），**勿据其判断现状** |
@@ -253,4 +243,3 @@ single-context：仓库根 `GLOSSARY.md` + `docs/adr/`；不存在时静默跳�
 | `.scratch/` | 任务层 | spec / issues（全部 git 追踪） |
 
 **跨仓活项**：本仓待办统一在 `repos: open-xiaoai/docs/plan/pending-followups.md` **SL 区**，详情一条一文件在同目录 `pending-followups/`。
-**仓根无 `GLOSSARY.md`**：`docs/agents/domain.md` 的 single-context 约定在无该文件时静默跳过。

@@ -222,16 +222,6 @@ Before editing these modules, **read the linked sections**; read all applicable 
 
 ---
 
-## Agent skills
-
-### Issue tracker
-
-Issues and specs live as markdown under `.scratch/<feature>/`, committed with the repo. See `docs/agents/issue-tracker.md`.
-
-### Domain docs
-
-single-context: `GLOSSARY.md` at the repo root plus `docs/adr/`; skip silently when absent. See `docs/agents/domain.md`.
-
 ## Deployment Single Source of Truth (Hard Rule, 2026-11-21)
 
 - **The repository is the only authority**: the NAS `docker-compose.yml` shape is defined by `deploy/nas/docker-compose.yml`; a config line on the NAS that the repo does not have = **drift** → write it back to the repo first, then deploy (credentials only as `${VAR}` references, values live in the NAS `.env`).
@@ -244,7 +234,7 @@ Almost everything under `docs/` is **upstream** (including the bilingual `docs/e
 
 | Path | Tier | Notes |
 |---|---|---|
-| `docs/agents/` | L0 meta + L2 index | `issue-tracker.md` · `domain.md` · `README.md` (fork-side doc index) |
+| `docs/agents/README.md` | L2 index | Fork-side doc index |
 | `docs/managed-playback.md` | L1 authority | Managed-playback service contract (this repo owns: current-item preparation, fixed representation and ticketed media service, listening events, BFF handoff state machine, ingest; **LX06 queue and command arbitration belong to bridge — no second queue here**). Cross-project master spec = `repos: open-xiaoai/.scratch/music-voice-managed-playback/spec.md` |
 | `docs/plan/songloft-deployment-and-integration-20261028.md` | L3 plan | NAS deployment status and ecosystem integration survey (interaction and gaps with musicdl / open-xiaoai) |
 | `docs/plan/dlna-lyrics-follow.md` | Tombstone | Moved to `repos: open-xiaoai/docs/plan/pending-followups/` (SL-001); **do not judge current state from it** |
@@ -253,4 +243,3 @@ Almost everything under `docs/` is **upstream** (including the bilingual `docs/e
 | `.scratch/` | Task layer | spec / issues (all git-tracked) |
 
 **Cross-repo backlog**: this repo's open items live in `repos: open-xiaoai/docs/plan/pending-followups.md` **SL section**, one file per item under `pending-followups/`.
-**No `GLOSSARY.md` at the repo root**: the single-context convention in `docs/agents/domain.md` is silently skipped when the file is absent.

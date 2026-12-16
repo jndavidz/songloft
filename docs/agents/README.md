@@ -10,8 +10,6 @@
 
 | 文档 | 分级 | 定位 | 状态 |
 |---|---|---|---|
-| [issue-tracker.md](issue-tracker.md) | L0 元文档 | `.scratch/<feature>/` 任务卡规则（spec + issues，随仓提交） | 现行 |
-| [domain.md](domain.md) | L0 元文档 | 领域文档规则（仓根 `GLOSSARY.md` + `docs/adr/`；**本仓无 `GLOSSARY.md`，静默跳过**） | 现行 |
 | [../managed-playback.md](../managed-playback.md) | L1 权威 | 托管播放服务契约：本仓责任区 = 当前项准备 / 固定表示与票据化媒体服务 / 听音事件 / BFF 交接状态机 / ingest；**LX06 队列与命令仲裁归 bridge，本仓不建第二队列**。接口定义见 `docs/swagger.json`（`/managed/*` 与 `/media`） | 现行；跨项目主 spec = `repos: open-xiaoai/.scratch/music-voice-managed-playback/spec.md` |
 | [../plan/songloft-deployment-and-integration-20261028.md](../plan/songloft-deployment-and-integration-20261028.md) | L3 计划 | NAS 部署现状与生态集成调查：与 musicdl（kwqq-api）、open-xiaoai（bridge + LX06）的交互关系、能力面与缺口 | 2026-10-28 基线；**结论为该时点取证，现状以代码与 NAS 实测为准** |
 | [../plan/dlna-lyrics-follow.md](../plan/dlna-lyrics-follow.md) | 墓碑 | 🪦 已迁至 `repos: open-xiaoai/docs/plan/pending-followups/SL-001-dlna-lyrics-follow.md` | **勿据其判断现状** |
