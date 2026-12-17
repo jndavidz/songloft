@@ -365,6 +365,11 @@ definitions:
       level:
         type: string
     type: object
+  handlers.playbackDurationResponse:
+    properties:
+      duration:
+        type: number
+    type: object
   handlers.pluginAutoUpdateSetting:
     properties:
       enabled:
@@ -592,6 +597,56 @@ definitions:
         items:
           $ref: '#/definitions/models.SongArtist'
         type: array
+    type: object
+  handlers.songBatchRequest:
+    properties:
+      ids:
+        example:
+        - 3
+        - 1
+        - 2
+        items:
+          type: integer
+        maxItems: 200
+        minItems: 1
+        type: array
+      view:
+        default: playback
+        enum:
+        - playback
+        - full
+        type: string
+    required:
+    - ids
+    type: object
+  handlers.songBatchResponse:
+    properties:
+      songs:
+        additionalProperties: {}
+        type: object
+    required:
+    - songs
+    type: object
+  handlers.songListResponse:
+    properties:
+      has_more:
+        description: 游标模式或 include_total=false 时返回
+        type: boolean
+      limit:
+        type: integer
+      next_cursor:
+        description: 游标模式有下一页时返回，作为下次请求的 after
+        type: string
+      offset:
+        description: 偏移分页时返回
+        type: integer
+      songs:
+        items:
+          $ref: '#/definitions/models.Song'
+        type: array
+      total:
+        description: 匹配筛选条件的精确总数
+        type: integer
     type: object
   handlers.startFingerprintRequest:
     properties:
@@ -1394,6 +1449,9 @@ definitions:
         description: 比特率（kbps）
         example: 320
         type: integer
+      bypass_cache:
+        description: 固定 HTTP(S) 网络歌曲每次回源
+        type: boolean
       cover_url:
         description: 封面图片URL
         example: https://example.com/cover.jpg
@@ -1466,6 +1524,9 @@ definitions:
       lyric_url:
         description: 歌词端点 URL(客户端唯一可见字段,指向 /api/v1/songs/{id}/lyric)
         type: string
+      media_revision:
+        description: 缓存策略或媒体来源变化时递增
+        type: integer
       playlist_added_at:
         description: 加入当前歌单的时间，仅歌单成员查询返回
         type: string
@@ -1536,6 +1597,47 @@ definitions:
         type: integer
       role:
         description: artist | album_artist
+        type: string
+    type: object
+  models.SongPlayback:
+    properties:
+      album:
+        type: string
+      artist:
+        type: string
+      bypass_cache:
+        type: boolean
+      cover_url:
+        type: string
+      duration:
+        type: number
+      format:
+        type: string
+      id:
+        type: integer
+      is_live:
+        type: boolean
+      is_video:
+        type: boolean
+      lyric_url:
+        type: string
+      media_revision:
+        type: integer
+      playlist_added_at:
+        type: string
+      radio_mode:
+        $ref: '#/definitions/models.RadioMode'
+      title:
+        type: string
+      type:
+        enum:
+        - local
+        - remote
+        - radio
+        type: string
+      updated_at:
+        type: string
+      url:
         type: string
     type: object
   models.SongTag:
@@ -8075,8 +8177,11 @@ paths:
     get:
       consumes:
       - application/json
-      description: 获取歌曲列表，支持按类型过滤、关键词搜索和分页。默认排除隐藏歌单里的歌，传 exclude_playlist_labels=none
-        显示全部
+      description: |-
+        获取歌曲列表，支持按类型过滤、关键词搜索和分页。默认排除隐藏歌单里的歌，传 exclude_playlist_labels=none 显示全部
+        偏移分页默认返回精确 total。传 include_total=false 跳过总数统计，返回 has_more 表示是否还有下一页。
+        传 after= 开始游标分页，再用响应的 next_cursor 作为 after，保持筛选条件和排序方向一致。游标模式始终返回 has_more，默认跳过总数统计。显式传 include_total=true 可返回全部匹配歌曲的精确总数。
+        游标模式按 added_at 排序（包括专辑筛选），支持 asc 和 desc。同一时刻的歌曲在 desc 时按 ID 升序，在 asc 时按 ID 降序。
       parameters:
       - description: 歌曲类型，支持 local、remote、radio 的逗号分隔组合；不传表示全部类型
         in: query
@@ -8136,12 +8241,19 @@ paths:
         in: query
         name: limit
         type: integer
-      - default: 0
-        description: 偏移量
+      - description: 偏移量，默认 0，游标分页时省略
         in: query
         name: offset
         type: integer
-      - description: 排序字段；指定 album 时缺省 track（碟号、音轨号数字排序），其他情况缺省 added_at；未知轨号排在同碟末尾
+      - description: 游标，格式为 RFC3339 时间和歌曲 ID（以逗号分隔），空值表示游标分页的第一页
+        in: query
+        name: after
+        type: string
+      - description: 是否统计并返回精确总数，偏移分页默认 true，游标分页默认 false
+        in: query
+        name: include_total
+        type: boolean
+      - description: 排序字段；游标分页支持 added_at；偏移分页默认 added_at，指定 album 时默认 track（数字碟号、音轨号，未知轨号排在同碟末尾）
         enum:
         - id
         - title
@@ -8172,10 +8284,9 @@ paths:
         "200":
           description: 成功返回歌曲列表
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/handlers.songListResponse'
         "400":
-          description: 歌曲类型参数无效
+          description: 歌曲类型、include_total、游标或游标排序无效，或同时传入 after 和 offset
           schema:
             additionalProperties:
               type: string
@@ -8269,7 +8380,9 @@ paths:
     put:
       consumes:
       - application/json
-      description: 更新网络歌曲或电台。电台可将 radio_mode 设为 hls、flv 或 audio_only（服务端输出 MP3），空字符串恢复自动识别并探测无已知后缀的源，省略则保留手选模式。自动模式换源时重新探测。纯音频模式清除
+      description: 更新网络歌曲或电台。直链 HTTP(S) 网络歌曲设置 bypass_cache=true 后每次播放回源，跳过已有缓存和预热。false
+        恢复默认缓存，省略保留当前设置。切换开关会更新播放 URL 和媒体版本，并清除曲目的缓存路径和技术元数据。电台可将 radio_mode 设为 hls、flv
+        或 audio_only（服务端输出 MP3），空字符串恢复自动识别并探测无已知后缀的源，省略则保留手选模式。自动模式换源时重新探测。纯音频模式清除
         is_video。cover_url 不得指向本服务的歌曲或歌单封面接口。
       parameters:
       - description: 歌曲ID
@@ -8287,6 +8400,8 @@ paths:
               type: string
             artist:
               type: string
+            bypass_cache:
+              type: boolean
             cover_url:
               type: string
             is_live:
@@ -9293,6 +9408,77 @@ paths:
       summary: 流式播放歌曲
       tags:
       - 歌曲管理
+  /songs/{id}/play/v{revision}:
+    get:
+      description: 与歌曲播放参数一致。缓存策略切换后旧版本返回 409。临时转码用 play_session 复用同次播放的响应，HEAD 不创建转码任务。
+      parameters:
+      - description: 歌曲ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 媒体版本
+        in: path
+        name: revision
+        required: true
+        type: integer
+      - description: 单次播放的标识，省略时转码 GET 返回 307
+        in: query
+        name: play_session
+        type: string
+      produces:
+      - application/octet-stream
+      responses:
+        "200":
+          description: 音频流
+          schema:
+            type: file
+        "206":
+          description: 分段音频流
+          schema:
+            type: file
+        "307":
+          description: 带播放标识的地址
+          schema:
+            type: string
+        "409":
+          description: 媒体版本变更，请重新获取歌曲
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: 播放指定媒体版本的网络歌曲
+      tags:
+      - 歌曲管理
+  /songs/{id}/playback-duration:
+    get:
+      description: 对开启不缓存的歌曲回源探测，最多等待 4 秒。不修改曲库，无法测得时返回 0。
+      parameters:
+      - description: 歌曲ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 当前时长（秒）
+          schema:
+            $ref: '#/definitions/handlers.playbackDurationResponse'
+        "400":
+          description: 歌曲未开启不缓存或 ID 无效
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: 歌曲不存在
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: 探测固定直链的当前播放时长
+      tags:
+      - 歌曲管理
   /songs/{id}/played:
     post:
       description: |-
@@ -9640,6 +9826,51 @@ paths:
       security:
       - BearerAuth: []
       summary: 获取视频 HLS 播放列表
+      tags:
+      - 歌曲管理
+  /songs/batch:
+    post:
+      consumes:
+      - application/json
+      description: |-
+        一次接受 1–200 个正整数歌曲 ID（包含重复项）。songs 对象以歌曲 ID 的十进制字符串为键，缺失 ID 省略，重复 ID 只返回一次。客户端可遍历原 ID 列表恢复顺序。
+        默认 view=playback，返回队列显示及播放所需字段，updated_at 用于客户端缓存校验，支持缓存绕过的直链歌曲始终返回 bypass_cache。传 view=full 获取与单曲详情相同的字段。
+      parameters:
+      - description: 歌曲 ID 和响应模式
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/handlers.songBatchRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 按 ID 返回歌曲，full 模式返回完整 Song 对象
+          schema:
+            allOf:
+            - $ref: '#/definitions/handlers.songBatchResponse'
+            - properties:
+                songs:
+                  additionalProperties:
+                    $ref: '#/definitions/models.SongPlayback'
+                  type: object
+              type: object
+        "400":
+          description: 请求格式、ID 数量、ID 或 view 无效
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+        "500":
+          description: 获取歌曲失败
+          schema:
+            additionalProperties:
+              type: string
+            type: object
+      security:
+      - BearerAuth: []
+      summary: 按 ID 批量获取歌曲
       tags:
       - 歌曲管理
   /songs/batch-delete:
@@ -10354,7 +10585,7 @@ paths:
         的间接方式。副作用：插入成功后，对缺失技术元数据（duration/bitrate/samplerate/format）的歌曲异步探测补齐（限并发后台执行，不阻塞响应），确保
         WebDAV 等无法自带时长的音源在首次播放前就落库 duration，供音箱等仅依赖服务端时长的消费端自动切歌。
       parameters:
-      - description: 网络歌曲列表
+      - description: 网络歌曲列表。直链 HTTP(S) 歌曲可设 bypass_cache=true，每次播放回源
         in: body
         name: request
         required: true
@@ -10365,6 +10596,8 @@ paths:
                 type: string
               artist:
                 type: string
+              bypass_cache:
+                type: boolean
               cover_url:
                 type: string
               dedup_key:

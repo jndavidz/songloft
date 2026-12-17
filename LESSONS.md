@@ -10,6 +10,41 @@
 
 ## 条目
 
+### 插件调用预算要核对发布包的实际请求入口
+
+- 排查 songloft-org/songloft#635 时，基线 `dcbf9d5` 的宿主支持超时请求头，但插件页面的公共辅助函数没有发送。Issue 补充日志中涉及的发行包使用自己的 `fetch` 调用导入路由，因此沿用宿主默认预算。修改公共 SDK 前先核对插件发布包实际使用的入口。 [Issue](https://github.com/songloft-org/songloft/issues/635)
+- 验证宿主和客户端的预算时分别执行公共辅助函数和 Lynx 回退脚本，并检查调用者显式传入的上下限。宿主先按毫秒限制范围，再转换为 Go duration，避免超大整数溢出后落回短预算。Seen 1× (2026-12-14)。
+- Linux 上用 Chromium 和实际后端模拟导入 320 首曲目。无超时头的对照请求约 30 秒收到 504，响应时歌单有 0 首，测试插件随后仍继续写入。走公共辅助函数的请求约 32 秒收到 200，曲目按输入顺序入列。验证超时时同时观察响应时和后台继续运行后的数据库状态。
+
+### 并发分页压测使用部署对应的 SQLite 连接模式
+
+- 排查 [songloft-org/songloft#634](https://github.com/songloft-org/songloft/issues/634) 时，在后端 `5684ce3`、Linux amd64、Go 1.26.0 和 SQLite 3.53.0 上，用 10 万首歌及 144,510 条歌单成员关系测量带认证的 HTTP 请求。每轮将一笔 `offset=2670&limit=30` 与五笔 `limit=1` 的请求同时发出，均保留精确总数。五轮中，单连接内存库的首字节最长约 2.78 秒，使用生产连接池上限 10 的本地 WAL 文件库最长约 1.39 秒。
+- 复查文件库部署的并发长尾时，保留 WAL 和连接池设置，并分别记录客户端首字节和服务端 `access` 日志的 `dur_ms`。原 NAS 与客户端链路待复测，报告中的 26.7 秒未在本地复现。Seen 1× (2026-12-13)。
+
+### 批量精简接口同时缩减数据库投影
+
+- [songloft-org/songloft#633](https://github.com/songloft-org/songloft/issues/633) 基线 `20a26c5`。Linux amd64 和 Go 1.26.0 上，用 500 首各含 800 KB 插件元数据的合成歌曲验证。逐首查询的 500 个未压缩 HTTP 响应体共 400,228,960 字节，队列模式的 3 个响应体共 115,996 字节。
+- 用同一批次比较两种数据库投影，并校验返回的 ID 和响应体大小。先读取完整歌曲再裁剪响应时，后端峰值 RSS 为 270,180 KiB。只查询队列字段和封面、歌词的可用性时，峰值为 132,320 KiB。回归同时核对单曲详情与完整模式的数据一致，以及精简模式的播放、封面和歌词地址。Seen 1× (2026-12-13)。
+- 同日复审用 200 首大元数据歌曲验证默认响应。默认改为队列模式后，未压缩响应体从 160,098,564 字节降至 51,272 字节，后端峰值 RSS 从 639,612 KiB 降至 134,976 KiB。精简字段清单也要核对客户端缓存键和可选字段的含义。本次补回 `updated_at`，并验证直链歌曲保留 `bypass_cache: false`，插件音源仍省略该字段。
+
+### 验证游标能在同一个时间戳内定位
+
+- [songloft-org/songloft#632](https://github.com/songloft-org/songloft/issues/632) 基线 `fd85f02`。SQLite 3.49.1 对 `(added_at, id) < (?, ?)` 的执行计划只定位 `added_at`，显式添加双列索引后仍会遍历同一秒内游标之前的行。
+- 将同一时间的 ID 范围和不同时间的范围合并分页。项目的 SQLite 3.53.0 在升降序下都通过已有索引定位两段范围，其中同一时间的范围按 `added_at` 和 `rowid` 一起定位。回归覆盖时间相同、删除游标所在行和恰好填满的末页。旧偏移路径在部分筛选计划下会以不同顺序返回同一时间的歌曲，比较两个分页端点的性能时要核对实际返回的 ID。
+- 同次复审用 10 万首其他时间且不匹配类型的歌曲验证了另一个边界。SQLite 会在合并结果前尝试读取两段范围，导致同一时间范围已填满一页时仍扫描另一段。先取同一时间的 ID，用剩余名额限制第二段，再读取整页详情。SQLite 3.49.1 上，返回相同 ID 时虚拟机指令数从约 400,400 降至 3,600。
+- 在 Linux amd64 上以带认证的 HTTP 请求复测，均跳过总数统计。3,244 首歌、14,451 条歌单成员记录的夹具中，第 3,000 条之后取 30 首的中位数为 17.26 ms（偏移）和 2.23 ms（游标）。10 万首同秒歌曲的夹具中，第 90,000 条之后为 15.47 ms 和 1.97 ms。Seen 1× (2026-12-13)。
+
+### 分开测量分页列表和总数查询
+
+- [songloft-org/songloft#631](https://github.com/songloft-org/songloft/issues/631) 在基线 `36b9e68` 上用 3,244 首歌、14 个自建歌单和 14,451 条歌单成员关系复现了查询开销。SQLite 查询计划显示，列表和计数都从成员表开始，并为每个排除标签重复检查歌单的 JSON。
+- 先用 `EXPLAIN QUERY PLAN` 查看两个查询，再分别测量。重写后先匹配歌单标签，再用已有索引按歌单 ID 取成员。Linux amd64 和 Go 1.26.0 上，排除 `hidden,audiobook` 时，三轮基准的中位数从 13.17 ms 降至 1.26 ms（计数），分页接口从 29.34 ms 降至 8.40 ms（`limit=30`）。跳过总数统计的分页也要覆盖刚好填满的末页和越界页，验证两者都返回 `has_more=false`。
+- 同次复审用一个没有成员且标签字段为空字符串的歌单复现了列表 500。先检查标签 JSON，再按歌单读取的既有语义将无效值视为空标签。回归验证了默认筛选和精确总数。Seen 1× (2026-12-13)。
+
+### 固定 URL 的音频更新要验证旧缓存命中
+
+- [songloft-org/songloft#629](https://github.com/songloft-org/songloft/issues/629) 在后端基线 `e0a385c` 用 32 秒 M4A 建好原码和 MP3 缓存，保持 URL 与曲目 ID，换成 41 秒 M4A。旧实现继续返回旧文件，即使源站起初声明 `no-store`。
+- 同次复审在真实 Chromium 中复现了旧播放 URL 命中浏览器缓存。回归先用默认浏览器缓存策略读到旧音频，再确认开关两次切换均使用新 URL 和新音频。转码回归同时验证首次 HEAD 只探测源站，以及一字节 Range 使用同次播放的稳定产物。Seen 1× (2026-12-11)。 [音乐缓存](docs/pitfalls.md#music-cache)
+
 ### 同时审查文档源码和构建产物
 
 - 主仓库基线 `a7edcaa` 的文档站会把带「文档」标签的 GitHub Issue 和评论原样导入。已上线的插件合集出现了第三方平台名称，单查 Git 管理的 Markdown 无法发现这部分内容。
@@ -24,7 +59,8 @@
 ### 曲库冒烟验证使用已写完的音频文件
 
 - 验证安装后的首次扫描时，用复制完成至少 10 秒的音频。测试夹具可以显式把修改时间设得更早，同时检查扫描结果和播放接口。Songloft 会暂时跳过刚修改的文件，以免导入未写完的歌曲。
-- 主仓库基线 `6847287` 上验证 AI 安装教程的 Compose 示例时，Linux 上的缓存 dev 镜像 `sha256:618e702a7d01d420774673ad6ee3feb911640d728311e6d1d844ee990f897847` 在首次扫描中跳过了刚生成的 WAV。将夹具的修改时间回拨一分钟再测，同样的只读挂载成功导入并返回 WAV 音频流，重建容器后曲库仍在。Seen 1× (2026-12-08)。
+- 主仓库基线 `6847287` 上验证 AI 安装教程的 Compose 示例时，Linux 上的缓存 dev 镜像 `sha256:618e702a7d01d420774673ad6ee3feb911640d728311e6d1d844ee990f897847` 在首次扫描中跳过了刚生成的 WAV。将夹具的修改时间回拨一分钟再测，同样的只读挂载成功导入并返回 WAV 音频流，重建容器后曲库仍在。
+- [songloft-org/songloft#640](https://github.com/songloft-org/songloft/issues/640) 在主仓库基线 `de5fcb0` 的工作树上，用 `TestPluginWriteAudioTagsAndScan` 从真实 QuickJS 桥接写标签并移动超过 10 MiB 的 MP3。将 `scanReadyAt` 改成文件修改时间的隔离对照中，一次增量扫描导入 0 首。按扫描器稳定窗口计算时间并向上取整到 JavaScript 毫秒精度后，同样一次扫描导入目标路径。测试保留真实时间窗口以验证插件拿到的时间可直接使用。Seen 2× (2026-12-08, 2026-12-16)。
 
 ### 用真实向导验证插件清单
 
@@ -41,6 +77,7 @@
 - [songloft-org/songloft#618](https://github.com/songloft-org/songloft/issues/618) 的日志记录了向 `[::1]:53` 查询设备厂商的账号服务域名 被拒绝。Android 14 模拟器没有 `/etc/resolv.conf`，基线 `a07d8c4` 的静态 Linux 构建通过 JS 插件 `fetch` 复现了同样的错误。
 - Termux 使用启用 CGO 的 Android NDK 构建。发布时检查 ARM64 完整版和精简版均链接 Android 的 `linker64` 与 `getaddrinfo`。同一模拟器里的 Android x86_64 构建通过插件访问该账号服务域名得到 HTTP 200，强制使用 Go 解析器后再次复现失败。ARM64 Termux 真机待验。Seen 1× (2026-12-06)。
 - 提交 `30bf767` 的首轮发布在 Ubuntu 26.04 runner 上因 `PATH` 找不到 `sdkmanager` 而失败。通过 `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager` 安装固定版本的 NDK。 [首次发布日志](https://github.com/songloft-org/songloft/actions/runs/47610397701/job/145959199975)
+- 同一 Issue 的 12 月 13 日复测日志显示 `version=dev commit=7e19d2f` 和 `platform=linux-arm64`，DNS 查询仍被 `[::1]:53` 拒绝。同一提交的两个 dev Android ARM64 发布文件已核对 SHA-256、Android 动态链接器及 `getaddrinfo`。指导复测时提供 Android 文件直链，并根据新进程的 `platform=android-arm64` 确认使用的构建。 [复测反馈](https://github.com/songloft-org/songloft/issues/618#issuecomment-7661428740)
 
 ### Windows 自托管打包要检查依赖下载地址和服务账号权限
 

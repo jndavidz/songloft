@@ -499,9 +499,13 @@ func (r *SongRepository) List(ctx context.Context, filter *SongFilter) ([]*model
 		filter = &SongFilter{}
 	}
 	sb := songSelectBuilder()
-	sb = applySongFilter(sb, filter)
-	sb = applySongOrder(sb, filter)
-	sb = applyPagination(sb, filter.Limit, filter.Offset)
+	if filter.Cursor != nil {
+		sb = buildSongCursorPage(sb, filter)
+	} else {
+		sb = applySongFilter(sb, filter)
+		sb = applySongOrder(sb, filter)
+		sb = applyPagination(sb, filter.Limit, filter.Offset)
+	}
 
 	query, args, err := sb.ToSql()
 	if err != nil {
@@ -525,6 +529,40 @@ func (r *SongRepository) List(ctx context.Context, filter *SongFilter) ([]*model
 		return nil, fmt.Errorf("iterate songs: %w", err)
 	}
 	return songs, nil
+}
+
+func buildSongCursorPage(sb sq.SelectBuilder, filter *SongFilter) sq.SelectBuilder {
+	// Walk the existing added_at DESC index, whose implicit rowid is ASC.
+	// Scan the index backwards for ascending added_at.
+	order := []string{"added_at DESC", "id ASC"}
+	timeComparison, idComparison := "added_at < ?", "id > ?"
+	if strings.EqualFold(filter.Order, "ASC") {
+		order = []string{"added_at ASC", "id DESC"}
+		timeComparison, idComparison = "added_at > ?", "id < ?"
+	}
+	const indexedSongs = "songs INDEXED BY idx_songs_added_at"
+	cursor := filter.Cursor
+	if cursor.ID == 0 {
+		sb = applySongFilter(sb.From(indexedSongs), filter)
+		return applyPagination(sb.OrderBy(order...), filter.Limit, 0)
+	}
+
+	// Song inserts use SQLite's UTC CURRENT_TIMESTAMP. Bind its sortable text format.
+	addedAt := cursor.AddedAt.UTC().Format("2006-01-02 15:04:05.999999999")
+	matchingIDs := applySongFilter(sq.Select("id AS song_id").From(indexedSongs), filter)
+	sameTime := matchingIDs.Where(sq.Eq{"added_at": addedAt}).Where(sq.Expr(idComparison, cursor.ID)).OrderBy(order...)
+	otherTimes := matchingIDs.Where(sq.Expr(timeComparison, addedAt)).OrderBy(order...)
+	if filter.Limit > 0 {
+		sameTime = sameTime.Limit(uint64(filter.Limit))
+		// A zero limit skips the second index scan when the first range fills the page.
+		otherTimes = otherTimes.Suffix("LIMIT ? - (SELECT count(*) FROM same_time)", filter.Limit)
+	}
+
+	// Seek the two disjoint ranges by index. Load and sort only the selected page.
+	pageIDs := sq.Select("song_id").From("same_time").
+		SuffixExpr(sq.Expr("UNION ALL SELECT song_id FROM (?)", otherTimes))
+	return sb.PrefixExpr(sq.Expr("WITH same_time AS MATERIALIZED (?)", sameTime)).
+		FromSelect(pageIDs, "page").Join("songs ON songs.id = page.song_id").OrderBy(order...)
 }
 
 // ListRandom 与 List 共享过滤条件，随机返回 limit 首歌曲（完整对象）。
@@ -652,6 +690,63 @@ func (r *SongRepository) listSongsByIDBatch(ctx context.Context, ids []int64) ([
 	return songs, nil
 }
 
+// ListPlaybackByIDs queries the fields needed for queue restoration. Callers
+// pass a single batch of IDs within SQLite's parameter limit.
+func (r *SongRepository) ListPlaybackByIDs(ctx context.Context, ids []int64) ([]models.SongPlayback, error) {
+	// The URL helpers and SupportsCacheBypass only need to know whether these
+	// strings are empty. SQLite can get their byte lengths from the row header.
+	query, args, err := sq.Select(
+		"id", "type", "title", "artist", "album", "duration", "url",
+		"format", "is_live", "is_video <> 0", "radio_mode", "radio_detected_mode", "bypass_cache <> 0", "media_revision",
+		"updated_at", "CASE WHEN octet_length(cover_path) > 0 OR octet_length(cover_url) > 0 THEN '1' ELSE '' END",
+		"lyric_source", "CASE WHEN octet_length(lyric) > 0 THEN '1' ELSE '' END",
+		"CASE WHEN octet_length(lyric_remote_url) > 0 THEN '1' ELSE '' END",
+		"COALESCE(plugin_entry_path, '')", "CASE WHEN octet_length(source_data) > 0 THEN '1' ELSE '' END",
+	).From("songs").Where(sq.Eq{"id": ids}).ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("build list songs for playback sql: %w", err)
+	}
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list songs for playback: %w", err)
+	}
+	defer rows.Close()
+
+	songs := make([]models.SongPlayback, 0, len(ids))
+	for rows.Next() {
+		var song models.Song
+		if err := rows.Scan(
+			&song.ID, &song.Type, &song.Title, &song.Artist, &song.Album, &song.Duration, &song.URL,
+			&song.Format, &song.IsLive, &song.IsVideo, &song.RadioMode, &song.RadioDetectedMode, &song.BypassCache, &song.MediaRevision,
+			&song.UpdatedAt, &song.CoverURL, &song.LyricSource, &song.Lyric, &song.LyricRemoteURL,
+			&song.PluginEntryPath, &song.SourceData,
+		); err != nil {
+			return nil, fmt.Errorf("scan song for playback: %w", err)
+		}
+		var bypassCache *bool
+		if song.SupportsCacheBypass() {
+			bypassCache = new(song.BypassCache)
+		}
+		songs = append(songs, models.SongPlayback{
+			SongBrief:     song.Brief(),
+			Type:          song.Type,
+			URL:           song.PlaybackURL(),
+			LyricURL:      song.LyricURLPath(),
+			Format:        song.Format,
+			IsLive:        song.IsLive,
+			IsVideo:       song.IsVideo,
+			RadioMode:     song.RadioMode,
+			BypassCache:   bypassCache,
+			MediaRevision: song.MediaRevision,
+			UpdatedAt:     song.UpdatedAt,
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate songs for playback: %w", err)
+	}
+	return songs, nil
+}
+
 // Count 与 List 共享过滤条件，返回匹配行数。
 func (r *SongRepository) Count(ctx context.Context, filter *SongFilter) (int64, error) {
 	if filter == nil {
@@ -753,7 +848,7 @@ func songSelectBuilder() sq.SelectBuilder {
 		"cue_source_path", "cue_track_index", "cue_audio_path",
 		"file_modified_at", "is_video",
 		"cue_start_seconds", "cue_end_seconds",
-		"rating", "radio_mode", "radio_detected_mode",
+		"rating", "radio_mode", "radio_detected_mode", "bypass_cache", "media_revision",
 	).From("songs")
 }
 
@@ -824,13 +919,19 @@ func applySongFilter(sb sq.SelectBuilder, filter *SongFilter) sq.SelectBuilder {
 // applySongPlaylistLabelExclusions removes songs that belong to any playlist
 // carrying one of the requested labels.
 func applySongPlaylistLabelExclusions(sb sq.SelectBuilder, idColumn string, labels []string) sq.SelectBuilder {
-	for _, label := range labels {
-		sb = sb.Where(fmt.Sprintf(`%s NOT IN (
-			SELECT ps.song_id FROM playlist_songs ps
-			JOIN playlists p ON p.id = ps.playlist_id
-			WHERE EXISTS (SELECT 1 FROM json_each(p.labels) WHERE value = ?))`, idColumn), label)
+	if len(labels) == 0 {
+		return sb
 	}
-	return sb
+
+	// Evaluate the JSON labels once per playlist, then look up memberships
+	// by playlist_id. Joining memberships first repeats the JSON scan per song.
+	// Treat invalid legacy labels as empty, as playlist reads do.
+	matchingLabels := sq.Select("1").
+		From("json_each(CASE WHEN json_valid(p.labels) THEN p.labels ELSE '[]' END)").
+		Where(sq.Eq{"value": labels})
+	excludedPlaylists := sq.Select("p.id").From("playlists p").Where(sq.Expr("EXISTS (?)", matchingLabels))
+	excludedSongs := sq.Select("song_id").From("playlist_songs").Where(sq.Expr("playlist_id IN (?)", excludedPlaylists))
+	return sb.Where(sq.Expr(idColumn+" NOT IN (?)", excludedSongs))
 }
 
 // applySongTypeFilter applies the public comma-separated song type filter.
@@ -859,7 +960,7 @@ func scanSongRow(scanner interface {
 }, extra ...any) (*models.Song, error) {
 	s := &models.Song{}
 	var fileModifiedAt sql.NullTime
-	var isVideo int64
+	var isVideo, bypassCache int64
 	dest := []any{
 		&s.ID, &s.Type, &s.Title, &s.Artist, &s.Album, &s.Duration,
 		&s.FilePath, &s.URL, &s.CoverPath, &s.CoverURL,
@@ -873,7 +974,7 @@ func scanSongRow(scanner interface {
 		&s.CueSourcePath, &s.CueTrackIndex, &s.CueAudioPath,
 		&fileModifiedAt, &isVideo,
 		&s.CueStartSeconds, &s.CueEndSeconds,
-		&s.Rating, &s.RadioMode, &s.RadioDetectedMode,
+		&s.Rating, &s.RadioMode, &s.RadioDetectedMode, &bypassCache, &s.MediaRevision,
 	}
 	if err := scanner.Scan(append(dest, extra...)...); err != nil {
 		return nil, fmt.Errorf("scan song: %w", err)
@@ -883,6 +984,7 @@ func scanSongRow(scanner interface {
 		s.FileModifiedAt = &t
 	}
 	s.IsVideo = isVideo != 0
+	s.BypassCache = bypassCache != 0
 	return s, nil
 }
 
@@ -900,6 +1002,8 @@ func songRowToModel(row sqlc.Song) *models.Song {
 		Duration:             row.Duration,
 		FilePath:             row.FilePath,
 		CachePath:            row.CachePath,
+		BypassCache:          row.BypassCache != 0,
+		MediaRevision:        row.MediaRevision,
 		URL:                  row.Url,
 		CoverPath:            row.CoverPath,
 		CoverURL:             row.CoverUrl,
@@ -992,6 +1096,7 @@ func songCreateParams(s *models.Song) sqlc.CreateSongParams {
 		CueEndSeconds:       s.CueEndSeconds,
 		Rating:              int64(s.Rating),
 		RadioMode:           string(s.RadioMode),
+		BypassCache:         boolToInt64(s.BypassCache),
 		FileModifiedAt:      nullTimeFromPtr(s.FileModifiedAt),
 	}
 }
@@ -1035,6 +1140,7 @@ func songUpdateParams(s *models.Song) sqlc.UpdateSongParams {
 		CueEndSeconds:       s.CueEndSeconds,
 		Rating:              int64(s.Rating),
 		RadioMode:           string(s.RadioMode),
+		BypassCache:         boolToInt64(s.BypassCache),
 		FileModifiedAt:      nullTimeFromPtr(s.FileModifiedAt),
 		ID:                  s.ID,
 	}
@@ -1587,6 +1693,19 @@ func (r *SongRepository) UpdateCachePath(ctx context.Context, id int64, cachePat
 		CachePath: cachePath,
 		ID:        id,
 	})
+}
+
+// UpdateCachePathForRevision rejects completed downloads from an older media revision.
+func (r *SongRepository) UpdateCachePathForRevision(ctx context.Context, id, revision int64, cachePath string) (bool, error) {
+	rows, err := r.queries.UpdateCachePathForRevision(ctx, sqlc.UpdateCachePathForRevisionParams{
+		ID: id, MediaRevision: revision, CachePath: cachePath,
+	})
+	return rows != 0, err
+}
+
+// ClearCachePathIfCurrent clears a missing path only if its replacement has not been recorded.
+func (r *SongRepository) ClearCachePathIfCurrent(ctx context.Context, id int64, cachePath string) error {
+	return r.queries.ClearCachePathIfCurrent(ctx, sqlc.ClearCachePathIfCurrentParams{ID: id, CachePath: cachePath})
 }
 
 // ClearCachePath 清除歌曲的缓存文件路径。

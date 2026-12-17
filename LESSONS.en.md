@@ -10,6 +10,41 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 
 ## Entries
 
+### Check how the packaged plugin sends requests when changing call timeouts
+
+- During songloft-org/songloft#635, the host at baseline `dcbf9d5` accepted a timeout header, but the public page helpers omitted it. The release discussed in the issue's added logs used its own `fetch` for the import route, so it inherited the host default. Check which request path the packaged plugin uses before changing the public SDK. [Issue](https://github.com/songloft-org/songloft/issues/635)
+- Exercise the public helpers and the Lynx fallback script separately, and test the bounds on explicitly requested timeouts. Clamp in milliseconds before converting to a Go duration so large integers cannot overflow into a shorter budget. Seen 1× (2026-12-14).
+- A Chromium run against the real Linux backend imported 320 synthetic tracks. The control request omitted the timeout header and received a 504 after about 30 seconds, with zero playlist members at response time. The test plugin continued writing afterward. The public helper returned 200 after about 32 seconds and saved tracks in input order. Check database state at response time and after background work has had time to run.
+
+### Match SQLite connection settings to the deployment in concurrent pagination tests
+
+- For [songloft-org/songloft#634](https://github.com/songloft-org/songloft/issues/634), authenticated HTTP measurements at backend `5684ce3` used Linux amd64, Go 1.26.0, SQLite 3.53.0, 100,000 songs, and 144,510 playlist memberships. Each of five rounds sent one `offset=2670&limit=30` request alongside five `limit=1` requests, all requesting exact counts. Peak time to first byte was about 2.78 seconds with the single-connection in-memory database and 1.39 seconds with a local WAL database using the production limit of ten connections.
+- When investigating concurrent latency in a file-backed deployment, preserve the WAL and pool settings. Record client time to first byte and the server's `dur_ms` from the access log. The original NAS and client network path still need testing. The reported 26.7-second delay did not occur locally. Seen 1× (2026-12-13).
+
+### Limit the database projection for compact batch responses
+
+- At baseline `20a26c5` for [songloft-org/songloft#633](https://github.com/songloft-org/songloft/issues/633), a Linux amd64 fixture with Go 1.26.0 used 500 synthetic songs with 800 KB of plugin metadata per song. The 500 uncompressed single-song HTTP response bodies totaled 400,228,960 bytes. The three playback batch bodies totaled 115,996 bytes.
+- Compare both database projections with the same batches, and check the returned IDs and response sizes. Reading complete songs before trimming the response yielded a backend peak RSS of 270,180 KiB. Selecting queue fields and cover and lyrics availability yielded 132,320 KiB. Regression checks verify that full batch values match individual song details and that the compact view preserves playback, cover, and lyrics URLs. Seen 1× (2026-12-13).
+- A same-day review measured the default response for 200 songs with large metadata. Making the playback view the default reduced the uncompressed body from 160,098,564 to 51,272 bytes and peak backend RSS from 639,612 to 134,976 KiB. Check compact fields against client cache keys and optional field semantics. The playback view now includes `updated_at` and preserves `bypass_cache: false` for eligible direct links. Plugin-sourced songs omit the flag.
+
+### Verify that cursor pagination can seek within a shared timestamp
+
+- At baseline `fd85f02` for [songloft-org/songloft#632](https://github.com/songloft-org/songloft/issues/632), the SQLite 3.49.1 query plan for `(added_at, id) < (?, ?)` sought on `added_at` alone. Even with an explicit two-column index, it visited earlier rows within the same second.
+- Merge the ID range for the cursor timestamp with the range for other timestamps. The project's SQLite 3.53.0 seeks both ranges through the existing index in either direction and uses both `added_at` and `rowid` for the shared timestamp. The regression covers tied timestamps, deletion of the cursor row, and an exactly full last page. Some filter plans return timestamp ties in a different order for offset pagination, so verify the returned IDs before comparing timings.
+- The same review used 100,000 songs of a different type at other timestamps. SQLite tried to read both ranges before merging them and scanned the other timestamps even though the shared timestamp could fill the page. Select IDs from the shared timestamp first, use the remaining page capacity to limit the second range, then load the page details. SQLite 3.49.1 ran about 3,600 virtual machine instructions instead of 400,400 and returned the same IDs.
+- The final authenticated HTTP run on Linux amd64 skipped the total count for both pagination modes. With 3,244 songs and 14,451 playlist memberships, the median for one 30-song page after position 3,000 was 17.26 ms with offset pagination and 2.23 ms with a cursor. With 100,000 songs sharing a timestamp, the corresponding timings after position 90,000 were 15.47 ms and 1.97 ms. Seen 1× (2026-12-13).
+
+### Measure the page and count queries separately
+
+- For [songloft-org/songloft#631](https://github.com/songloft-org/songloft/issues/631), a fixture with 3,244 songs, 14 custom playlists, and 14,451 playlist memberships reproduced query overhead at baseline `36b9e68`. The SQLite query plan showed that both queries started from the membership table and repeatedly checked the playlist JSON for each excluded label.
+- Inspect both queries with `EXPLAIN QUERY PLAN` and measure them separately. The revised query matches playlist labels before looking up members by playlist ID through the existing index. On Linux amd64 with Go 1.26.0 and `hidden,audiobook` excluded, the median of three benchmark runs fell from 13.17 ms to 1.26 ms for the count and from 29.34 ms to 8.40 ms for the endpoint with `limit=30`. For pages that skip the count, verify that both an exactly full final page and an out-of-range page return `has_more=false`.
+- The same review reproduced an HTTP 500 with an empty playlist whose labels column held an empty string. Validate the stored JSON and treat invalid values as empty labels, matching playlist reads. The regression verifies default filtering and the exact total. Seen 1× (2026-12-13).
+
+### Test a cache hit when audio at a fixed URL changes
+
+- For [songloft-org/songloft#629](https://github.com/songloft-org/songloft/issues/629), backend baseline `e0a385c` cached both the original 32-second M4A and an MP3 derivative. After the origin switched to a 41-second M4A at the same URL and song ID, playback still served the old file even though the origin had initially sent `no-store`.
+- During the same review, Chromium served stale audio from its cache at the old URL. The browser regression first reads that cached copy and then verifies both setting changes return new URLs and fresh audio. The conversion regression also verifies that an initial HEAD only probes the origin and a one-byte Range uses the same representation as the rest of the play. Seen 1× (2026-12-11). [Music caching](docs/en/pitfalls.md#music-cache)
+
 ### Review documentation sources and generated output together
 
 - At main repository baseline `a7edcaa`, the documentation build copied labeled GitHub issues and comments directly. The published plugin collection included a third-party platform name that a scan of tracked Markdown alone could not find.
@@ -24,7 +59,8 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 ### Use finished audio files for library smoke tests
 
 - After a fresh installation, scan audio that finished copying at least 10 seconds ago. For generated fixtures, backdate their modification time and verify both the scan result and the playback endpoint. Songloft skips recent writes to avoid importing incomplete tracks.
-- While verifying the AI installation guide's Compose example at repository baseline `6847287`, the cached development image `sha256:618e702a7d01d420774673ad6ee3feb911640d728311e6d1d844ee990f897847` on Linux skipped a freshly generated WAV. After backdating the fixture by one minute, the same read-only mount imported the file and returned a WAV stream. The library survived container recreation. Seen 1× (2026-12-08).
+- While verifying the AI installation guide's Compose example at repository baseline `6847287`, the cached development image `sha256:618e702a7d01d420774673ad6ee3feb911640d728311e6d1d844ee990f897847` on Linux skipped a freshly generated WAV. After backdating the fixture by one minute, the same read-only mount imported the file and returned a WAV stream. The library survived container recreation.
+- For [songloft-org/songloft#640](https://github.com/songloft-org/songloft/issues/640), `TestPluginWriteAudioTagsAndScan` on the working tree based on `de5fcb0` used the actual QuickJS bridge to edit and move an MP3 larger than 10 MiB. An isolated control that returned the file modification time as `scanReadyAt` imported zero songs. Adding the scanner's stability window and rounding up to JavaScript's millisecond precision imported the destination in one scan. The test observes the real stability window to verify that plugins can use the returned timestamp. Seen 2× (2026-12-08, 2026-12-16).
 
 ### Verify plugin manifests through the real scaffolding wizard
 
@@ -41,6 +77,7 @@ Evidence-backed lessons for the parent and public host contracts; see the [AI wo
 - The logs in [songloft-org/songloft#618](https://github.com/songloft-org/songloft/issues/618) show a refused query to `[::1]:53` for the device vendor’s account service domain. On an Android 14 emulator without `/etc/resolv.conf`, the static Linux build at `a07d8c4` reproduced the same error through a JS plugin's `fetch` call.
 - Build for Termux with the Android NDK and CGO enabled. Check that both ARM64 release binaries link to Android's `linker64` and `getaddrinfo`. On the same emulator, the Android x86_64 build reached the device vendor’s account service domain over HTTPS and received HTTP 200. Forcing the Go resolver reproduced the failure. ARM64 Termux device testing is pending. Seen 1× (2026-12-06).
 - The first release run at `30bf767` failed on the Ubuntu 26.04 runner because `sdkmanager` was missing from `PATH`. Use `$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager` to install the pinned NDK version. [First release run](https://github.com/songloft-org/songloft/actions/runs/47610397701/job/145959199975)
+- The December 13 retest for the same issue logged `version=dev commit=7e19d2f` and `platform=linux-arm64`, and DNS requests to `[::1]:53` were still refused. Both dev Android ARM64 assets from that commit were checked for their SHA-256 digests, Android dynamic linker, and `getaddrinfo`. Give reporters direct links to the Android binaries and use `platform=android-arm64` in the new process's startup log to confirm the build. [Retest report](https://github.com/songloft-org/songloft/issues/618#issuecomment-7661428740)
 
 ### Check download endpoints and service-account permissions for self-hosted Windows packaging
 

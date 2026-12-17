@@ -85,6 +85,8 @@ type Song struct {
 	Duration            float64 `json:"duration" example:"253.5"`                          // 播放时长（秒）
 	FilePath            string  `json:"file_path" example:"/music/周杰伦/夜曲.mp3"`             // 本地文件路径
 	CachePath           string  `json:"-"`                                                 // 缓存文件路径（内部使用，不暴露给客户端）
+	BypassCache         bool    `json:"bypass_cache,omitempty"`                            // 固定 HTTP(S) 网络歌曲每次回源
+	MediaRevision       int64   `json:"media_revision,omitempty"`                          // 缓存策略或媒体来源变化时递增
 	URL                 string  `json:"url" example:"https://example.com/song.mp3"`        // 网络地址
 	CoverPath           string  `json:"-"`                                                 // 封面图片本地路径(内部使用,不暴露给客户端)
 	CoverURL            string  `json:"cover_url" example:"https://example.com/cover.jpg"` // 封面图片URL
@@ -151,9 +153,44 @@ func (s *Song) Brief() SongBrief {
 	}
 }
 
+// SongPlayback contains the display and playback fields needed to restore a queue.
+type SongPlayback struct {
+	SongBrief
+	Type          string    `json:"type" enums:"local,remote,radio"`
+	URL           string    `json:"url"`
+	LyricURL      string    `json:"lyric_url,omitempty"`
+	Format        string    `json:"format"`
+	IsLive        bool      `json:"is_live"`
+	IsVideo       bool      `json:"is_video"`
+	RadioMode     RadioMode `json:"radio_mode,omitempty"`
+	BypassCache   *bool     `json:"bypass_cache,omitempty"`
+	MediaRevision int64     `json:"media_revision,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
 // IsPluginSourced 判断是否插件来源的歌曲
 func (s *Song) IsPluginSourced() bool {
 	return s.PluginEntryPath != "" && s.SourceData != ""
+}
+
+// SupportsCacheBypass reports whether the song uses a direct HTTP(S) source.
+func (s *Song) SupportsCacheBypass() bool {
+	if s.Type != TypeRemote || s.IsPluginSourced() {
+		return false
+	}
+	u, err := url.Parse(s.URL)
+	return err == nil && u.Hostname() != "" && (u.Scheme == "http" || u.Scheme == "https")
+}
+
+// ApplyCacheBypass clears media information that can change at a fixed URL.
+func (s *Song) ApplyCacheBypass() {
+	if s.BypassCache {
+		s.Duration = 0
+		s.Format = ""
+		s.BitRate = 0
+		s.SampleRate = 0
+		s.FileSize = 0
+	}
 }
 
 type RadioMode string
@@ -237,6 +274,9 @@ func (s *Song) PlaybackURL() string {
 	}
 	if s.IsFLVStream() {
 		return fmt.Sprintf("/api/v1/songs/%d/play.flv", s.ID)
+	}
+	if s.Type == TypeRemote && (s.BypassCache || s.MediaRevision > 0) {
+		return fmt.Sprintf("/api/v1/songs/%d/play/v%d", s.ID, s.MediaRevision)
 	}
 	return fmt.Sprintf("/api/v1/songs/%d/play", s.ID)
 }
@@ -344,13 +384,18 @@ func (s *Song) MarshalJSON() ([]byte, error) {
 		cp.LyricURL = cp.LyricURLPath()
 	}
 	// platform_name 派生字段：匿名嵌入 songAlias + 独立字段，避免污染 DB 模型。
-	return json.Marshal(struct {
+	response := struct {
 		*songAlias
+		BypassCache  *bool  `json:"bypass_cache,omitempty"`
 		PlatformName string `json:"platform_name,omitempty"`
 	}{
 		songAlias:    (*songAlias)(&cp),
 		PlatformName: platformNameFromSourceData(cp.SourceData),
-	})
+	}
+	if s.SupportsCacheBypass() {
+		response.BypassCache = &cp.BypassCache
+	}
+	return json.Marshal(response)
 }
 
 // platformNameFromSourceData 从 opaque source_data.s 派生中文平台名（§2.77-53）。
@@ -396,6 +441,9 @@ func (s *Song) Validate() error {
 	// 验证类型
 	if s.Type != TypeLocal && s.Type != TypeRemote && s.Type != TypeRadio {
 		return ErrInvalidType
+	}
+	if s.BypassCache && !s.SupportsCacheBypass() {
+		return errors.New("cache bypass requires a direct HTTP(S) remote song")
 	}
 
 	// 根据类型验证必需字段

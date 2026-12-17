@@ -35,6 +35,7 @@ type SongRepository interface {
 	BatchDelete(ctx context.Context, ids []int64) (int, error)
 	BatchCreate(ctx context.Context, songs []*models.Song) error
 	ListByIDs(ctx context.Context, ids []int64) ([]*models.Song, error)
+	ListPlaybackByIDs(ctx context.Context, ids []int64) ([]models.SongPlayback, error)
 	UpsertRemote(ctx context.Context, song *models.Song) error
 	UpdateLyrics(ctx context.Context, id int64, lyric, lyricSource, lyricRemoteURL string) error
 	UpdateCoverURL(ctx context.Context, id int64, coverURL string) error
@@ -201,6 +202,16 @@ func (s *SongService) GetScanProgress() ScanProgress {
 	return s.scanProgressManager.GetProgress()
 }
 
+// Call while holding localWriteMu during publication.
+func (s *SongService) scanBlocksLocalWrite() bool {
+	switch s.GetScanProgress().Status {
+	case ScanStatusScanning, ScanStatusImporting, ScanStatusSplittingCue, ScanStatusCreatingPlaylists, ScanStatusCancelling:
+		return true
+	default:
+		return false
+	}
+}
+
 // CancelScan 取消扫描
 func (s *SongService) CancelScan() bool {
 	return s.scanProgressManager.Cancel()
@@ -228,6 +239,16 @@ func (s *SongService) GetByID(ctx context.Context, id int64) (*models.Song, erro
 		return nil, fmt.Errorf("failed to get song: %w", err)
 	}
 	return song, nil
+}
+
+// ListByIDs retrieves details for the requested songs.
+func (s *SongService) ListByIDs(ctx context.Context, ids []int64) ([]*models.Song, error) {
+	return s.songs.ListByIDs(ctx, ids)
+}
+
+// ListPlaybackByIDs retrieves the queue restoration fields for the requested songs.
+func (s *SongService) ListPlaybackByIDs(ctx context.Context, ids []int64) ([]models.SongPlayback, error) {
+	return s.songs.ListPlaybackByIDs(ctx, ids)
 }
 
 // Update 更新歌曲
@@ -1299,6 +1320,7 @@ type RemoteSongInput struct {
 	LyricSource     string // 歌词来源类型
 	LyricRemoteURL  string // 歌词远程 URL(直传,优先于 Lyric+LyricSource=url 间接方式)
 	IsVideo         bool   // 是否含视频画面(网络歌曲不走扫描 ffprobe,由客户端开关声明)
+	BypassCache     bool
 }
 
 // RadioInput 批量添加电台的单条输入
@@ -1329,8 +1351,15 @@ func (s *SongService) AddRemoteSongs(ctx context.Context, inputs []RemoteSongInp
 			SourceData:      input.SourceData,
 			DedupKey:        input.DedupKey,
 			IsVideo:         input.IsVideo,
+			BypassCache:     input.BypassCache,
 			AddedAt:         now,
 			UpdatedAt:       now,
+		}
+		if song := songs[i]; song.BypassCache {
+			if !song.SupportsCacheBypass() {
+				return nil, fmt.Errorf("song %d: cache bypass requires a direct HTTP(S) source", i+1)
+			}
+			song.ApplyCacheBypass()
 		}
 		models.ApplyLyricToSong(songs[i], input.Lyric, input.LyricSource)
 		if input.LyricRemoteURL != "" {

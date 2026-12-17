@@ -252,6 +252,8 @@ type Song struct {
 	MetadataOverrideMask   int64
 	MetadataEditedAt       int64
 	RadioDetectedMode      string
+	BypassCache            int64
+	MediaRevision          int64
 }
 
 type SongArtist struct {

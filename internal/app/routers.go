@@ -225,6 +225,7 @@ func (a *App) setupAPIV1Router() {
 			r.Post("/songs/remote", songHandler.AddRemoteSongs)
 			r.Post("/songs/radio", songHandler.AddRadios)
 			r.Post("/songs/clean", songHandler.CleanInvalidSongs)
+			r.Post("/songs/batch", songHandler.GetSongsBatch)
 			r.Post("/songs/batch-delete", songHandler.BatchDeleteSongs)
 			r.Post("/songs/batch-rating", songHandler.BatchUpdateSongRating)
 			r.Post("/songs/batch-radio-mode", songHandler.BatchUpdateRadioMode)
@@ -234,6 +235,7 @@ func (a *App) setupAPIV1Router() {
 			r.Get("/songs/names", songHandler.ListSongNames)
 			r.Get("/songs/stats", songHandler.GetLibraryStats)
 			r.Get("/songs/{id}", songHandler.GetSong)
+			r.Get("/songs/{id}/playback-duration", songHandler.GetSongPlaybackDuration)
 			r.Get("/songs/{id}/artists", songHandler.GetSongArtists)
 			r.Get("/songs/{id}/audio-tracks", songHandler.GetSongAudioTracks)
 			r.Get("/songs/{id}/tracks", songHandler.GetSongTracks)
@@ -408,6 +410,8 @@ func (a *App) setupAPIV1Router() {
 			// 歌曲播放端点（流式返回音频，支持 local/remote/radio 三种类型）
 			r.Get("/songs/{id}/play", songHandler.GetSongPlay)
 			r.Head("/songs/{id}/play", songHandler.GetSongPlay)
+			r.Get("/songs/{id}/play/v{revision}", songHandler.GetVersionedSongPlay)
+			r.Head("/songs/{id}/play/v{revision}", songHandler.GetVersionedSongPlay)
 			// HLS 电台专用别名:URL 必须以 .m3u8 结尾，否则 ExoPlayer/AVPlayer 不识别为 HLS。
 			// 仅作字面后缀变体存在,handler 内部按 song.Type 走同一分发逻辑。
 			r.Get("/songs/{id}/play.m3u8", songHandler.GetSongPlay)
