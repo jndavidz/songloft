@@ -43,7 +43,7 @@ const (
 	ValidationRejected = "rejected" // 截断/垃圾/参数漂移——不进入 ready
 )
 
-const verifierVersion = "split-v2-20261127"
+const verifierVersion = "split-v2-20261217"
 
 // reasonComplete 是「干净帧流」初始原因；wrapper 用它判断是否需覆盖为 rejected。
 const reasonComplete = "complete-frame-stream/" + verifierVersion
@@ -114,6 +114,8 @@ func verifyMP3(path string, exp VerifyExpectation) (*VerifyReport, error) {
 	}
 	var totalSamples int64
 	var sampleRate int
+	// lastFrameLen 记录最后一个成功解析帧的声明帧长，供末帧越界时按「越界/帧长」比例裁决。
+	var lastFrameLen int
 	gapBytes := 0
 	maxTotalGap := len(data) / 100 // 重同步预算：文件大小的 1%
 	if maxTotalGap < 4*1024 {
@@ -189,18 +191,30 @@ func verifyMP3(path string, exp VerifyExpectation) (*VerifyReport, error) {
 		if kbps > rep.MaxFrameKbps {
 			rep.MaxFrameKbps = kbps
 		}
+		lastFrameLen = frameLen
 		scan += frameLen
 	}
 	if scan != len(data) && rep.TrailingJunkBytes == 0 {
 		if scan > len(data) {
-			// 末帧头声明长度越过 EOF = 帧本身不完整（F10 漏杀源），
-			// 不是尾部残片，故不经过 applyTailDecision（它裁决的是完整帧之后的残余）。
-			// 拒绝同时避免 data[scan:] 越界 panic。
-			return nil, fmt.Errorf("incomplete last frame at %d: declared frame length overruns EOF by %d bytes", scan-off, scan-len(data))
-		}
-		// 循环自然退出（残余 <4 字节）：统一尾部裁决。
-		if err := applyTailDecision(rep, data[scan:]); err != nil {
-			return rep, fmt.Errorf("tail after last frame at %d: %w", scan, err)
+			// 末帧头声明长度越过 EOF：分两种，按「越界量 / 末帧声明帧长」比例裁决
+			// （纯按绝对字节数无法区分——真截断与良性伪影都 <4KiB）：
+			//   轻微（≤1/4 帧长，如酷狗 320k 141B/1444B≈10%）= 平台分片/VBR 末帧残体，
+			//     音频主体完整，走 degraded（保留票据、原因记明），不冒充 verified；
+			//   严重（>1/4 帧长，如末帧只剩 4 字节头）= 真截断，规范拒绝。
+			// 两种都不碰 data[scan:]（会越界 panic）。
+			overrun := scan - len(data)
+			if lastFrameLen > 0 && overrun <= lastFrameLen/4 {
+				rep.TrailingJunkBytes = overrun
+				rep.ValidationLevel = ValidationDegraded
+				rep.ValidationReason = "benign-incomplete-last-frame/" + verifierVersion
+			} else {
+				return nil, fmt.Errorf("incomplete last frame at %d: declared frame length overruns EOF by %d bytes", scan-off, overrun)
+			}
+		} else {
+			// 循环自然退出（残余 <4 字节）：统一尾部裁决。
+			if err := applyTailDecision(rep, data[scan:]); err != nil {
+				return rep, fmt.Errorf("tail after last frame at %d: %w", scan, err)
+			}
 		}
 	}
 	if rep.FrameCount == 0 {
