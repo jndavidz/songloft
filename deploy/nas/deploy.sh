@@ -8,8 +8,8 @@ NAS="${NAS:-zxsadmin@10.10.10.2}"
 DIR="/volume2/docker/songloft"
 TAG="songloft-fork:full"
 
-echo "=== [0] preflight ==="
-bash "$(dirname "$0")/preflight.sh"
+echo "=== [0] preflight（漂移/凭据；镜像新鲜度在重建后复检）==="
+PREFLIGHT_SKIP_IMAGE=1 bash "$(dirname "$0")/preflight.sh"
 
 echo "=== [1] NAS 上当前镜像打回滚 tag ==="
 CUR_ID="$(ssh -o BatchMode=yes "$NAS" "/usr/local/bin/docker images --format '{{.ID}}' $TAG 2>/dev/null | head -1")"
@@ -34,3 +34,6 @@ ssh -o BatchMode=yes "$NAS" "/usr/local/bin/docker ps --format '{{.Names}}\t{{.I
 
 echo "=== [6] 新 verifier 版本串存在 ==="
 ssh -o BatchMode=yes "$NAS" "/usr/local/bin/docker exec songloft sh -c 'strings /app/songloft | grep -m1 split-v2-20261217 || echo NO'" 2>&1 | head -2
+
+echo "=== [7] 复检 preflight（镜像新鲜度 vs 仓库 HEAD）==="
+bash "$(dirname "$0")/preflight.sh"

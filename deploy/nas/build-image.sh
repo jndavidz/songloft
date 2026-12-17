@@ -15,8 +15,8 @@ cd "$SR"
 BIN=bin/songloft-linux-amd64-full
 export DOCKER_CONFIG="${DOCKER_CONFIG:-/tmp/docker-config}"
 
-echo "=== [0] 强制 preflight（每次构建必检）==="
-bash "$SR/deploy/nas/preflight.sh" || { echo "preflight 未通过，禁止构建镜像"; exit 1; }
+echo "=== [0] 强制 preflight（每次构建必检；镜像新鲜度由重建后 deploy.sh 复检）==="
+PREFLIGHT_SKIP_IMAGE=1 bash "$SR/deploy/nas/preflight.sh" || { echo "preflight 未通过，禁止构建镜像"; exit 1; }
 
 echo "=== [0b] full 前端产物存在 ==="
 [ -f clients/player-build/web-embedded/index.html ] || { echo "缺 web-embedded 前端产物"; exit 1; }
