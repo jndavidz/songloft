@@ -43,7 +43,7 @@ const (
 	ValidationRejected = "rejected" // 截断/垃圾/参数漂移——不进入 ready
 )
 
-const verifierVersion = "split-v2-20261217"
+const verifierVersion = "split-v2-20261219"
 
 // reasonComplete 是「干净帧流」初始原因；wrapper 用它判断是否需覆盖为 rejected。
 const reasonComplete = "complete-frame-stream/" + verifierVersion
@@ -114,8 +114,12 @@ func verifyMP3(path string, exp VerifyExpectation) (*VerifyReport, error) {
 	}
 	var totalSamples int64
 	var sampleRate int
-	// lastFrameLen 记录最后一个成功解析帧的声明帧长，供末帧越界时按「越界/帧长」比例裁决。
+	// lastFrameLen / lastFrameStart 记录最后一个成功解析帧的声明帧长与实际起始偏移。
+	// VBR 各帧长度不同，末帧起始必须在扫描循环里按真实 scan 记录，不能用
+	// lastFrameStart = scan - lastFrameLen 反推（VBR 下会指错位置，把帧体内的
+	// 0xFFE 误判为「残片藏帧同步」而错杀良性残帧——慌啥子嘛即此例）。
 	var lastFrameLen int
+	var lastFrameStart int
 	gapBytes := 0
 	maxTotalGap := len(data) / 100 // 重同步预算：文件大小的 1%
 	if maxTotalGap < 4*1024 {
@@ -192,18 +196,26 @@ func verifyMP3(path string, exp VerifyExpectation) (*VerifyReport, error) {
 			rep.MaxFrameKbps = kbps
 		}
 		lastFrameLen = frameLen
+		lastFrameStart = scan
 		scan += frameLen
 	}
 	if scan != len(data) && rep.TrailingJunkBytes == 0 {
 		if scan > len(data) {
-			// 末帧头声明长度越过 EOF：分两种，按「越界量 / 末帧声明帧长」比例裁决
-			// （纯按绝对字节数无法区分——真截断与良性伪影都 <4KiB）：
-			//   轻微（≤1/4 帧长，如酷狗 320k 141B/1444B≈10%）= 平台分片/VBR 末帧残体，
-			//     音频主体完整，走 degraded（保留票据、原因记明），不冒充 verified；
-			//   严重（>1/4 帧长，如末帧只剩 4 字节头）= 真截断，规范拒绝。
-			// 两种都不碰 data[scan:]（会越界 panic）。
+			// 末帧头声明长度越过 EOF：对播放器而言，只要主体帧流完整，缺最后一帧的
+			// 部分字节（平台分片/VBR 末帧残体）不影响播放——真截断的定义是「缺了多个帧」
+			// 而非「末帧残缺一部分」。裁决依据 = 已写入的末帧残体占声明帧长的比例：
+			//   残体 ≥ 1/4 帧长（如慌啥子嘛 320k：残体 741B/1045B≈71%）= 末帧残体，
+			//     degraded 放行；残体 < 1/4（如只剩 4B 帧头）= 真截断，规范拒绝。
+			// 不用 hasFrameSyncIn 守卫：残体是末帧的连续音频数据，高码率数据里 0xFFE
+			// 字节序列随机出现很常见（慌啥子嘛残体即有），据它判「藏帧头」会大量误杀；
+			// 残体长度比例已足够区分，且下方 ffprobe 时长交叉验证继续把关真截断。
+			// lastFrameStart 在扫描循环里按真实 scan 记录（VBR 各帧长不同，不能反推）。
 			overrun := scan - len(data)
-			if lastFrameLen > 0 && overrun <= lastFrameLen/4 {
+			remaining := len(data) - lastFrameStart // 已写入的末帧残体字节数（按真实帧起点）
+			benign := lastFrameLen > 0 && lastFrameStart >= 0 &&
+				overrun <= lastFrameLen && // 越界不超一帧：超了=缺整帧以上=真截断
+				remaining >= lastFrameLen/4 // 残体够大：只剩几字节帧头=真截断
+			if benign {
 				rep.TrailingJunkBytes = overrun
 				rep.ValidationLevel = ValidationDegraded
 				rep.ValidationReason = "benign-incomplete-last-frame/" + verifierVersion

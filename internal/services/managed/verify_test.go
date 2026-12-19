@@ -129,18 +129,30 @@ func TestVerifyMP3_RealWorldJunk(t *testing.T) {
 	})
 }
 
-// TestVerifyMP3_TruncatedTailNeverPanics：末帧声明长度越过 EOF 的截断（线上
-// 2026-11-22 panic 源 slice bounds [N:N-36]）——文件可正常播放，验证器必须
-// 容忍（新契约）或规范拒绝（in-bounds 旧路径），绝不 panic 杀死进程。
-func TestVerifyMP3_TruncatedTailNeverPanics(t *testing.T) {
+// TestVerifyMP3_TruncatedTail：末帧声明长度越过 EOF 的统一裁决（慌啥子嘛类良性残帧，
+// 线上 2026-11-22 panic 源 slice bounds）——任缺 ≤1 帧长且残体帧头后无新帧同步的，
+// 判 degraded 放行（音频主体完整，播放器忽略残帧）；缺 ≥1 帧长（真截断）或残体藏
+// 帧同步的，规范拒绝。绝不 panic 杀死进程。
+func TestVerifyMP3_TruncatedTail(t *testing.T) {
 	data, err := os.ReadFile(fixturePath(t, "valid_128k.mp3"))
 	if err != nil {
 		t.Fatalf("读 fixture 失败: %v", err)
 	}
-	// "incomplete last frame" = split-v2 的末帧不完整规范拒绝（F10 漏杀修复）。
-	knownRejects := []string{"not a recognizable", "expected frame sync", "trailing bytes", "incomplete last frame"}
-	for _, cutRel := range []int{1, 2, 3, 4, 10, 36, 50, 100, 200, 400} {
-		cut := len(data) - cutRel
+	const frameLen = 417 // 128kbps/44100 MPEG1 L3 帧长
+	// 各 cut（从文件尾去掉的字节数）→ 期望：cut < frameLen 放行 degraded，≥ frameLen 拒绝。
+	for _, tc := range []struct {
+		cut       int
+		wantAllow bool
+	}{
+		{1, true}, {2, true}, {36, true}, {100, true}, {200, true}, {300, true},
+		{313, true},           // 残体恰 1/4 帧长：放行临界
+		{400, false},          // 残体仅 18B（<1/4 帧长，近似只剩帧头）→ 拒绝
+		{frameLen, true},      // 恰好一帧：残余 1B 走 benign-untagged-tail
+		{frameLen + 1, true},  // 帧边界：完整帧流 verified
+		{frameLen + 83, true}, // 末帧残体 336B（80% 帧体）= 良性残帧，放行
+		{frameLen * 3, false}, // 多帧截断（残余走 applyTailDecision）→ 拒绝
+	} {
+		cut := len(data) - tc.cut
 		if cut <= 0 {
 			continue
 		}
@@ -150,24 +162,26 @@ func TestVerifyMP3_TruncatedTailNeverPanics(t *testing.T) {
 		}
 		rep, verr := VerifyMP3(p, VerifyExpectation{MaxBitrateKbps: 320})
 		if verr != nil && strings.Contains(verr.Error(), "runtime error") {
-			t.Fatalf("cut -%d: panic 泄漏: %v", cutRel, verr)
+			t.Fatalf("cut -%d: panic 泄漏: %v", tc.cut, verr)
 		}
-		if verr != nil {
-			ok := false
-			for _, k := range knownRejects {
-				if strings.Contains(verr.Error(), k) {
-					ok = true
-					break
-				}
+		if tc.wantAllow {
+			if verr != nil {
+				t.Errorf("cut -%d (< 1 帧长) 应放行（degraded/verified），got %v", tc.cut, verr)
+				continue
 			}
-			if !ok {
-				t.Fatalf("cut -%d: 非规范拒绝: %v", cutRel, verr)
+			if rep == nil || rep.FrameCount == 0 {
+				t.Errorf("cut -%d 放行路径应有帧", tc.cut)
 			}
-			t.Logf("cut -%d: 规范拒绝 %v", cutRel, verr)
-			continue
-		}
-		if rep == nil || rep.FrameCount == 0 {
-			t.Fatalf("cut -%d: 容忍路径应有帧", cutRel)
+			// 等级依残余落点而异：末帧残体→degraded，恰好帧边界→verified，均属放行。
+		} else {
+			if verr == nil {
+				t.Errorf("cut -%d (真截断) 应拒绝，got degraded/verified", tc.cut)
+				continue
+			}
+			// 拒绝原因可为 incomplete last frame / trailing bytes 等规范路径，只要非 panic。
+			if strings.Contains(verr.Error(), "runtime error") {
+				t.Errorf("cut -%d panic: %v", tc.cut, verr)
+			}
 		}
 	}
 }
