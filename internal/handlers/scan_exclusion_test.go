@@ -31,9 +31,9 @@ func TestScanRejectsExcludedRootsWithoutStarting(t *testing.T) {
 
 func TestValidateScanReportsMixedRootsAndRejectsTraversal(t *testing.T) {
 	root := t.TempDir()
-	scanner := services.NewScanner(&services.ScanConfig{MusicPath: root, ExcludePaths: []string{filepath.Join(root, "yt-dlp")}})
+	scanner := services.NewScanner(&services.ScanConfig{MusicPath: root, ExcludePaths: []string{filepath.Join(root, "mp3", "yt-dlp")}})
 	handler := NewScanHandler(nil, scanner, nil)
-	paths := []string{filepath.Join(root, "yt-dlp", "album"), filepath.Join(root, "allowed")}
+	paths := []string{filepath.Join(root, "mp3", "yt-dlp", "album"), filepath.Join(root, "mp3", "allowed")}
 	body, _ := json.Marshal(ScanRequest{Paths: paths})
 	rr := httptest.NewRecorder()
 	handler.ValidateScan(rr, httptest.NewRequest("POST", "/scan/validate", strings.NewReader(string(body))))

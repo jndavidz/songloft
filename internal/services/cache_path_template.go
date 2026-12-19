@@ -1,22 +1,28 @@
 package services
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
 	"unicode"
 
+	"songloft/internal/library"
 	"songloft/internal/models"
 )
 
-const defaultPathTemplate = "downloads/{artist}-{album}/{title}"
+const defaultPathTemplate = "{artist} - {title} - {album} - {platform}"
 
 var knownPlaceholders = map[string]bool{
-	"title":  true,
-	"artist": true,
-	"album":  true,
-	"year":   true,
-	"genre":  true,
+	"title":    true,
+	"artist":   true,
+	"album":    true,
+	"year":     true,
+	"genre":    true,
+	"track":    true,
+	"disc":     true,
+	"platform": true,
+	"source":   true,
 }
 
 type templateSegment struct {
@@ -62,7 +68,7 @@ func ParsePathTemplate(template string) (*PathTemplate, error) {
 		}
 		name := rest[idx+1 : idx+end]
 		if !knownPlaceholders[name] {
-			return nil, fmt.Errorf("未知占位符 {%s}，支持: title, artist, album, year, genre", name)
+			return nil, fmt.Errorf("未知占位符 {%s}，支持: title, artist, album, year, genre, track, disc, platform, source", name)
 		}
 		if name == "title" {
 			hasTitle = true
@@ -144,8 +150,45 @@ func placeholderValue(name string, song *models.Song) string {
 			return song.Genre
 		}
 		return ""
+	case "track":
+		if num, _, ok := library.ParseIndex(song.Track); ok && num > 0 {
+			return fmt.Sprintf("%02d", num)
+		}
+		return ""
+	case "disc":
+		if num, _, ok := library.ParseIndex(song.Disc); ok && num > 0 {
+			return strconv.Itoa(num)
+		}
+		return ""
+	case "platform", "source":
+		return songPlatform(song)
 	}
 	return ""
+}
+
+// songPlatform 从歌曲来源数据推导平台标识（source_data.s / source / platform → 插件 entryPath）。
+func songPlatform(song *models.Song) string {
+	if song == nil {
+		return "unknown"
+	}
+	if song.SourceData != "" {
+		var data struct {
+			S        string `json:"s"`
+			Source   string `json:"source"`
+			Platform string `json:"platform"`
+		}
+		if json.Unmarshal([]byte(song.SourceData), &data) == nil {
+			for _, v := range []string{data.S, data.Source, data.Platform} {
+				if strings.TrimSpace(v) != "" {
+					return strings.TrimSpace(v)
+				}
+			}
+		}
+	}
+	if p := strings.TrimSpace(song.PluginEntryPath); p != "" {
+		return p
+	}
+	return "unknown"
 }
 
 func defaultForPlaceholder(name string) string {

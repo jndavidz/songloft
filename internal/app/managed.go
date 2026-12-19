@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 
 	"songloft/internal/handlers"
+	"songloft/internal/library"
+	"songloft/internal/models"
 	"songloft/internal/services"
 	"songloft/internal/services/managed"
 )
@@ -59,6 +61,28 @@ func (a *App) setupManaged() {
 		Transcoder: func(ctx context.Context, input, destDir string) (string, error) {
 			return managed.TranscodeToMP3(ctx, input, destDir, managed.TranscoderLimits{})
 		},
+		LocalTrack: func(ctx context.Context, songID int64) (*managed.LocalTrackInfo, error) {
+			if a.songService == nil {
+				return nil, fmt.Errorf("song service unavailable")
+			}
+			song, err := a.songService.GetByID(ctx, songID)
+			if err != nil {
+				return nil, err
+			}
+			if song.Type != models.TypeLocal {
+				return nil, fmt.Errorf("song %d is not local", songID)
+			}
+			root := a.songService.MusicPath()
+			info, ok := library.Classify(root, song.FilePath)
+			if !ok || !info.Indexable {
+				return nil, fmt.Errorf("local file outside unified library scope")
+			}
+			return &managed.LocalTrackInfo{
+				SongID: song.ID, FilePath: song.FilePath, MusicRoot: root,
+				Tier: info.Tier, State: info.State,
+				Title: song.Title, Artist: song.Artist, Album: song.Album,
+			}, nil
+		},
 		WorkDir: workDir,
 	}).WithStore(store)
 	if n, err := mgr.RecoverOnRestart(context.Background()); err != nil {
@@ -68,9 +92,21 @@ func (a *App) setupManaged() {
 	}
 
 	events := managed.NewEventLog(sqldb.DB())
+	musicRoot := a.config.MusicDir
+	var musicCfg struct {
+		Path string `json:"path"`
+	}
+	if a.configService.GetJSON("music_path", &musicCfg) == nil && musicCfg.Path != "" {
+		musicRoot = musicCfg.Path
+	}
+	if musicRoot != "" && !filepath.IsAbs(musicRoot) {
+		if abs, err := filepath.Abs(musicRoot); err == nil {
+			musicRoot = abs
+		}
+	}
 	roots := []string{}
-	if a.config.MusicDir != "" {
-		roots = append(roots, a.config.MusicDir)
+	if musicRoot != "" {
+		roots = append(roots, musicRoot)
 	}
 	ingest := managed.NewIngestQueue(sqldb.DB(), managed.IngestLimits{LibraryRoots: roots})
 	bff := managed.NewManagedBFF(issuer)
@@ -78,15 +114,21 @@ func (a *App) setupManaged() {
 
 	// BFF→bridge 命令通道（B-08）：env 优先，未配置时 BFF 只维护本地状态机。
 	h := handlers.NewManagedHandler(bff, mgr, issuer, events, ingest, media)
+	h.SetLibraryDownloadService(a.libraryDownloads)
 	h.SetBridgeClient(managed.NewBridgeClient(
 		firstNonEmpty(os.Getenv("BRIDGE_BASE_URL"), a.configService.GetString("bridge_base_url", "")),
 		firstNonEmpty(os.Getenv("BRIDGE_MUSIC_TOKEN"), a.configService.GetString("bridge_music_token", "")),
 		firstNonEmpty(os.Getenv("BRIDGE_TARGET"), a.configService.GetString("bridge_target", "lx06")),
 	))
 	h.SetIngestScanFunc(func(ctx context.Context, n *managed.IngestNotification) error {
-		// 单文件入库：同步扫其所在目录并落库（导入按文件幂等）。
-		// 必须走 SongService 的导入路径——只调 Scanner 只收集文件、不写曲库；
-		// 且要跳过「10 秒内视为正在写入」窗口（完成通知对应的是已原子发布文件）。
+		// 统一音乐库：staging 完成事件交给幂等整理器（S-02/S-03）；
+		// 非 staging 路径保留旧的同步单文件扫描入库（向后兼容）。
+		if a.libraryService != nil && a.songService != nil {
+			if _, ok := library.IsStagingSourcePath(a.songService.MusicPath(), n.FilePath); ok {
+				_, err := a.libraryService.ProcessFileSync(ctx, n.FilePath)
+				return err
+			}
+		}
 		return a.songService.ScanAndImportIngest(ctx, n.FilePath)
 	})
 	a.managedHandler = h

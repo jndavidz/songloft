@@ -34,6 +34,9 @@ func TestPluginWriteAudioTagsAndScan(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(library, "fetch"), 0755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.MkdirAll(filepath.Join(library, "mp3"), 0755); err != nil {
+		t.Fatal(err)
+	}
 	source := filepath.Join(library, "fetch", "download.mp3")
 	sample, err := os.ReadFile(filepath.Join("..", "..", "pkg", "tag", "testdata", "without_tags", "sample.mp3"))
 	if err != nil {
@@ -87,7 +90,7 @@ globalThis.onHTTPRequest = async function () {
     }
     var result = await songloft.fs.writeAudioTags(
         source, { title: "新标题", album: "唱片集", publisher: "发行商" },
-        { targetPath: "music://tagged.mp3" }
+        { targetPath: "music://mp3/tagged.mp3" }
     );
     return { statusCode: 200, headers: {}, body: JSON.stringify(result) };
 };
@@ -113,13 +116,13 @@ globalThis.onHTTPRequest = async function () {
 	}
 	var result services.LocalAudioMoveResult
 	if err := json.Unmarshal(body, &result); err != nil || result.State != "moved" ||
-		result.Path != "music://tagged.mp3" || result.ScanReadyAt == nil {
+		result.Path != "music://mp3/tagged.mp3" || result.ScanReadyAt == nil {
 		t.Fatalf("unexpected result: %s, %v", body, err)
 	}
 	if _, err := os.Stat(source); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("source still present: %v", err)
 	}
-	target := filepath.Join(library, "tagged.mp3")
+	target := filepath.Join(library, "mp3", "tagged.mp3")
 	if mp3PayloadHash(t, target) != payload {
 		t.Fatal("the MPEG audio payload changed")
 	}

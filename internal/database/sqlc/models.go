@@ -254,6 +254,8 @@ type Song struct {
 	RadioDetectedMode      string
 	BypassCache            int64
 	MediaRevision          int64
+	LibraryTier            string
+	LibraryState           string
 }
 
 type SongArtist struct {

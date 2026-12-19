@@ -306,6 +306,8 @@ type LocalPathInfo struct {
 	CueSourcePath  string
 	LyricSource    string
 	FileModifiedAt *time.Time
+	LibraryTier    string
+	LibraryState   string
 }
 
 // RelativePathSong 用于路径规范化清理。
@@ -331,6 +333,8 @@ func (r *SongRepository) ListLocalPaths(ctx context.Context) (map[string]LocalPa
 			FileSize:      row.FileSize,
 			CueSourcePath: row.CueSourcePath,
 			LyricSource:   row.LyricSource,
+			LibraryTier:   row.LibraryTier,
+			LibraryState:  row.LibraryState,
 		}
 		if row.FileModifiedAt.Valid {
 			t := row.FileModifiedAt.Time
@@ -352,6 +356,52 @@ func (r *SongRepository) ListLocalSongsWithRelativePaths(ctx context.Context) ([
 		result[i] = RelativePathSong{ID: row.ID, FilePath: row.FilePath}
 	}
 	return result, nil
+}
+
+// UpdateLibraryState 仅更新本地曲目的统一曲库档位与状态（重扫回填/迁移用）。
+func (r *SongRepository) UpdateLibraryState(ctx context.Context, id int64, tier, state string) error {
+	query, args, err := sq.Update("songs").
+		Set("library_tier", tier).
+		Set("library_state", state).
+		Set("updated_at", "CURRENT_TIMESTAMP").
+		Where(sq.Eq{"id": id}).
+		ToSql()
+	if err != nil {
+		return fmt.Errorf("build update library state sql: %w", err)
+	}
+	if _, err := r.db.ExecContext(ctx, query, args...); err != nil {
+		return fmt.Errorf("update library state %d: %w", id, err)
+	}
+	return nil
+}
+
+// ListLocalSongsForSearch 返回全部本地曲目（含 staging 未整理项），供本地检索契约与去重使用。
+func (r *SongRepository) ListLocalSongsForSearch(ctx context.Context) ([]*models.Song, error) {
+	sb := songSelectBuilder().
+		Where(sq.Eq{"type": models.TypeLocal}).
+		Where(sq.NotEq{"file_path": ""}).
+		OrderBy("artist", "title", "id")
+	query, args, err := sb.ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("build list local songs sql: %w", err)
+	}
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list local songs: %w", err)
+	}
+	defer rows.Close()
+	songs := []*models.Song{}
+	for rows.Next() {
+		song, err := scanSongRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		songs = append(songs, song)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate local songs: %w", err)
+	}
+	return songs, nil
 }
 
 // UpdateSongFilePath 仅更新歌曲的 file_path 字段。
@@ -849,6 +899,7 @@ func songSelectBuilder() sq.SelectBuilder {
 		"file_modified_at", "is_video",
 		"cue_start_seconds", "cue_end_seconds",
 		"rating", "radio_mode", "radio_detected_mode", "bypass_cache", "media_revision",
+		"library_tier", "library_state",
 	).From("songs")
 }
 
@@ -913,6 +964,9 @@ func applySongFilter(sb sq.SelectBuilder, filter *SongFilter) sq.SelectBuilder {
 	if filter.TagName != "" {
 		sb = sb.Where(`id IN (SELECT l.song_id FROM song_tag_links l JOIN song_tags t ON l.tag_id = t.id WHERE t.name LIKE ?)`, "%"+filter.TagName+"%")
 	}
+	if !filter.IncludeUnorganized {
+		sb = sb.Where("COALESCE(library_state, '') != 'unorganized'")
+	}
 	return applySongPlaylistLabelExclusions(sb, "id", filter.ExcludePlaylistLabels)
 }
 
@@ -975,6 +1029,7 @@ func scanSongRow(scanner interface {
 		&fileModifiedAt, &isVideo,
 		&s.CueStartSeconds, &s.CueEndSeconds,
 		&s.Rating, &s.RadioMode, &s.RadioDetectedMode, &bypassCache, &s.MediaRevision,
+		&s.LibraryTier, &s.LibraryState,
 	}
 	if err := scanner.Scan(append(dest, extra...)...); err != nil {
 		return nil, fmt.Errorf("scan song: %w", err)
@@ -1037,6 +1092,8 @@ func songRowToModel(row sqlc.Song) *models.Song {
 		FileModifiedAt:       nullTimeToPtr(row.FileModifiedAt),
 		MetadataOverrideMask: models.SongMetadataMask(row.MetadataOverrideMask),
 		MetadataEditedAt:     row.MetadataEditedAt,
+		LibraryTier:          row.LibraryTier,
+		LibraryState:         row.LibraryState,
 	}
 }
 
@@ -1098,6 +1155,8 @@ func songCreateParams(s *models.Song) sqlc.CreateSongParams {
 		RadioMode:           string(s.RadioMode),
 		BypassCache:         boolToInt64(s.BypassCache),
 		FileModifiedAt:      nullTimeFromPtr(s.FileModifiedAt),
+		LibraryTier:         s.LibraryTier,
+		LibraryState:        s.LibraryState,
 	}
 }
 
@@ -1142,6 +1201,8 @@ func songUpdateParams(s *models.Song) sqlc.UpdateSongParams {
 		RadioMode:           string(s.RadioMode),
 		BypassCache:         boolToInt64(s.BypassCache),
 		FileModifiedAt:      nullTimeFromPtr(s.FileModifiedAt),
+		LibraryTier:         s.LibraryTier,
+		LibraryState:        s.LibraryState,
 		ID:                  s.ID,
 	}
 }
@@ -1407,7 +1468,7 @@ func buildFacetSelect(field string, f *FacetFilter) (sq.SelectBuilder, error) {
 		"CAST("+col+" AS TEXT) AS value",
 		"COUNT(*) AS count",
 		"MAX(CASE WHEN cover_path != '' OR cover_url != '' THEN id END) AS cover_song_id",
-	).From("songs").Where(facetBaseCond(field, col))
+	).From("songs").Where(facetBaseCond(field, col)).Where("COALESCE(library_state, '') != 'unorganized'")
 	if f != nil && f.Type != "" {
 		sb = applySongTypeFilter(sb, "type", f.Type)
 	}
@@ -1439,7 +1500,8 @@ func buildTagFacetSelect(f *FacetFilter) sq.SelectBuilder {
 	).
 		From("song_tags t").
 		Join("song_tag_links l ON t.id = l.tag_id").
-		Join("songs s ON s.id = l.song_id")
+		Join("songs s ON s.id = l.song_id").
+		Where("COALESCE(s.library_state, '') != 'unorganized'")
 	if f != nil && f.Keyword != "" {
 		// t.name 是固定列（非用户输入），用 sq.Like 防 SQL 注入同列维度范式。
 		sb = sb.Where(sq.Like{"t.name": "%" + f.Keyword + "%"})
@@ -1470,7 +1532,8 @@ func buildArtistFacetSelect(f *FacetFilter) sq.SelectBuilder {
 		From("song_artists sa").
 		Join("artists a ON a.id = sa.artist_id").
 		Join("songs s ON s.id = sa.song_id").
-		Where(sq.Eq{"sa.role": models.ArtistRoleArtist})
+		Where(sq.Eq{"sa.role": models.ArtistRoleArtist}).
+		Where("COALESCE(s.library_state, '') != 'unorganized'")
 	if f != nil && f.Keyword != "" {
 		sb = sb.Where(sq.Like{"a.name": "%" + f.Keyword + "%"})
 	}
@@ -1545,11 +1608,9 @@ func (r *SongRepository) CountFacetFiltered(ctx context.Context, field string, f
 		inner = sq.Select("1").
 			From("song_tags t").
 			Join("song_tag_links l ON t.id = l.tag_id")
-		if f.Type != "" || len(f.ExcludePlaylistLabels) > 0 {
-			inner = inner.Join("songs s ON s.id = l.song_id")
-			if f.Type != "" {
-				inner = applySongTypeFilter(inner, "s.type", f.Type)
-			}
+		inner = inner.Join("songs s ON s.id = l.song_id").Where("COALESCE(s.library_state, '') != 'unorganized'")
+		if f.Type != "" {
+			inner = applySongTypeFilter(inner, "s.type", f.Type)
 		}
 		inner = applySongPlaylistLabelExclusions(inner, "s.id", f.ExcludePlaylistLabels)
 		if f.Keyword != "" {
@@ -1562,11 +1623,9 @@ func (r *SongRepository) CountFacetFiltered(ctx context.Context, field string, f
 			From("song_artists sa").
 			Join("artists a ON a.id = sa.artist_id").
 			Where(sq.Eq{"sa.role": models.ArtistRoleArtist})
-		if f.Type != "" || len(f.ExcludePlaylistLabels) > 0 {
-			inner = inner.Join("songs s ON s.id = sa.song_id")
-			if f.Type != "" {
-				inner = applySongTypeFilter(inner, "s.type", f.Type)
-			}
+		inner = inner.Join("songs s ON s.id = sa.song_id").Where("COALESCE(s.library_state, '') != 'unorganized'")
+		if f.Type != "" {
+			inner = applySongTypeFilter(inner, "s.type", f.Type)
 		}
 		inner = applySongPlaylistLabelExclusions(inner, "s.id", f.ExcludePlaylistLabels)
 		if f.Keyword != "" {
@@ -1578,7 +1637,7 @@ func (r *SongRepository) CountFacetFiltered(ctx context.Context, field string, f
 		if !ok {
 			return 0, ErrNotFound
 		}
-		inner = sq.Select("1").From("songs").Where(facetBaseCond(field, col))
+		inner = sq.Select("1").From("songs").Where(facetBaseCond(field, col)).Where("COALESCE(library_state, '') != 'unorganized'")
 		if f.Type != "" {
 			inner = applySongTypeFilter(inner, "type", f.Type)
 		}
@@ -1617,7 +1676,8 @@ func (r *SongRepository) ListDistinctNamesFiltered(ctx context.Context, field st
 			From("song_artists sa").
 			Join("artists a ON a.id = sa.artist_id").
 			Join("songs s ON s.id = sa.song_id").
-			Where(sq.Eq{"sa.role": models.ArtistRoleArtist})
+			Where(sq.Eq{"sa.role": models.ArtistRoleArtist}).
+			Where("COALESCE(s.library_state, '') != 'unorganized'")
 		if filter != nil && filter.Type != "" {
 			artistQuery = applySongTypeFilter(artistQuery, "s.type", filter.Type)
 		}
@@ -1655,6 +1715,7 @@ func (r *SongRepository) ListDistinctNamesFiltered(ctx context.Context, field st
 	sb := sq.Select("DISTINCT " + col).
 		From("songs").
 		Where(sq.NotEq{col: ""}).
+		Where("COALESCE(library_state, '') != 'unorganized'").
 		OrderBy(col + " ASC")
 	if filter != nil && filter.Type != "" {
 		sb = applySongTypeFilter(sb, "type", filter.Type)
@@ -1718,6 +1779,38 @@ func (r *SongRepository) ClearAllCachePaths(ctx context.Context) error {
 	return r.queries.ClearAllCachePaths(ctx)
 }
 
+// FindSongBySourceRef 按 kwqq TrackRef（source + id）查找远程歌曲元数据（供点播触发入库下载补全 title/artist）。
+func (r *SongRepository) FindSongBySourceRef(ctx context.Context, source, id string) (*models.Song, error) {
+	if strings.TrimSpace(id) == "" {
+		return nil, ErrNotFound
+	}
+	sb := songSelectBuilder().
+		Where(sq.Eq{"type": models.TypeRemote}).
+		Where(`(COALESCE(dedup_key, '') = ? OR (json_valid(source_data) AND json_extract(source_data, '$.s') = ? AND CAST(json_extract(source_data, '$.i') AS TEXT) = ?))`, "kwqq_"+id, source, id).
+		OrderBy("id").
+		Limit(1)
+	query, args, err := sb.ToSql()
+	if err != nil {
+		return nil, fmt.Errorf("build find song by source ref sql: %w", err)
+	}
+	rows, err := r.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("find song by source ref: %w", err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		return nil, ErrNotFound
+	}
+	song, err := scanSongRow(rows)
+	if err != nil {
+		return nil, err
+	}
+	return song, nil
+}
+
 // ListSongsWithCache 列出所有有缓存文件的歌曲。
 func (r *SongRepository) ListSongsWithCache(ctx context.Context) ([]*models.Song, error) {
 	rows, err := r.queries.ListSongsWithCache(ctx)
@@ -1777,6 +1870,7 @@ func (r *SongRepository) GetLibraryStats(ctx context.Context) (*LibraryStats, er
 			COALESCE(SUM(duration), 0) AS total_duration,
 			COALESCE(SUM(file_size), 0) AS total_file_size
 		FROM songs
+		WHERE COALESCE(library_state, '') != 'unorganized'
 	`
 	stats := &LibraryStats{}
 	err := r.db.QueryRowContext(ctx, query).Scan(
@@ -1792,17 +1886,17 @@ func (r *SongRepository) GetLibraryStats(ctx context.Context) (*LibraryStats, er
 	}
 
 	// 分别查询去重后的歌手、专辑、流派数量
-	countQuery := `SELECT COUNT(DISTINCT a.id) FROM artists a JOIN song_artists sa ON sa.artist_id = a.id WHERE sa.role = 'artist'`
+	countQuery := `SELECT COUNT(DISTINCT a.id) FROM artists a JOIN song_artists sa ON sa.artist_id = a.id JOIN songs s ON s.id = sa.song_id WHERE sa.role = 'artist' AND COALESCE(s.library_state, '') != 'unorganized'`
 	if err := r.db.QueryRowContext(ctx, countQuery).Scan(&stats.ArtistCount); err != nil {
 		return nil, fmt.Errorf("count artists: %w", err)
 	}
 
-	countQuery = `SELECT COUNT(DISTINCT album) FROM songs WHERE album != ''`
+	countQuery = `SELECT COUNT(DISTINCT album) FROM songs WHERE album != '' AND COALESCE(library_state, '') != 'unorganized'`
 	if err := r.db.QueryRowContext(ctx, countQuery).Scan(&stats.AlbumCount); err != nil {
 		return nil, fmt.Errorf("count albums: %w", err)
 	}
 
-	countQuery = `SELECT COUNT(DISTINCT genre) FROM songs WHERE genre != ''`
+	countQuery = `SELECT COUNT(DISTINCT genre) FROM songs WHERE genre != '' AND COALESCE(library_state, '') != 'unorganized'`
 	if err := r.db.QueryRowContext(ctx, countQuery).Scan(&stats.GenreCount); err != nil {
 		return nil, fmt.Errorf("count genres: %w", err)
 	}
@@ -1828,6 +1922,7 @@ SELECT
     COUNT(*) AS song_count
 FROM songs
 WHERE type = 'local'
+  AND COALESCE(library_state, '') != 'unorganized'
   AND file_path LIKE ? ESCAPE '\'
   AND INSTR(SUBSTR(file_path, LENGTH(?) + 1), '/') > 0
 GROUP BY folder_name
@@ -1866,6 +1961,7 @@ func (r *SongRepository) ListDirectSongs(ctx context.Context, absPrefix, keyword
 	escaped := escapeLikeLiteral(absPrefix)
 	sb := songSelectBuilder().
 		Where(sq.Eq{"type": "local"}).
+		Where("COALESCE(library_state, '') != 'unorganized'").
 		Where(sq.Expr(`file_path LIKE ? ESCAPE '\'`, escaped+"%")).
 		Where(sq.Expr(`INSTR(SUBSTR(file_path, LENGTH(?) + 1), '/') = 0`, absPrefix)).
 		OrderBy("file_path")

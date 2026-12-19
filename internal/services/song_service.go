@@ -19,6 +19,7 @@ import (
 	"songloft/internal/database"
 	"songloft/internal/fileutil"
 	"songloft/internal/httputil"
+	"songloft/internal/library"
 	"songloft/internal/models"
 )
 
@@ -67,6 +68,8 @@ type SongRepository interface {
 	ListDirectSongs(ctx context.Context, absPrefix, keyword string) ([]*models.Song, error)
 	UpdateRadioDetectedMode(ctx context.Context, id int64, source string, mode models.RadioMode) (bool, error)
 	UpdateFileObservation(ctx context.Context, id int64, path string, size int64, modified time.Time) error
+	UpdateLibraryState(ctx context.Context, id int64, tier, state string) error
+	ListLocalSongsForSearch(ctx context.Context) ([]*models.Song, error)
 	CountFacetFiltered(ctx context.Context, field string, f *database.FacetFilter) (int64, error)
 	ListDistinctNamesFiltered(ctx context.Context, field string, filter *database.SongFilter) ([]string, error)
 	UpdateRating(ctx context.Context, id int64, rating int) error
@@ -607,6 +610,8 @@ func (s *SongService) ScanAndImportIngest(ctx context.Context, filePath string) 
 type scanProcessItem struct {
 	filePath       string
 	existingSongID int64 // >0 表示重新导入时的已有歌曲ID
+	libraryTier    string
+	libraryState   string
 }
 
 // scanExtractResult 元数据提取结果
@@ -633,6 +638,49 @@ func fileModTimeMatches(stored *time.Time, current time.Time) bool {
 		return true
 	}
 	return stored.Unix() == current.Unix()
+}
+
+// classifyScannedFiles 按统一曲库边界过滤扫描结果：仅保留 lossless/、mp3/ 与
+// staging 已完成下载的 mp3，并为每项附带档位/状态。
+func (s *SongService) classifyScannedFiles(files []string) ([]string, map[string]library.PathInfo) {
+	root := ""
+	if sc := s.scanner.Load(); sc != nil {
+		root = sc.GetMusicPath()
+	}
+	if root == "" {
+		return files, map[string]library.PathInfo{}
+	}
+	out := make([]string, 0, len(files))
+	infos := make(map[string]library.PathInfo, len(files))
+	for _, f := range files {
+		info, ok := library.Classify(root, f)
+		if !ok || !info.Indexable {
+			continue
+		}
+		if (info.Class == library.ClassStaging || info.Class == library.ClassPending) && !library.IsCompleteMP3(f) {
+			continue
+		}
+		out = append(out, f)
+		infos[f] = info
+	}
+	return out, infos
+}
+
+// isPathStillIndexable 报告磁盘上仍存在的路径是否仍在统一曲库索引范围内。
+func (s *SongService) isPathStillIndexable(filePath string) bool {
+	sc := s.scanner.Load()
+	if sc == nil {
+		return true
+	}
+	root := sc.GetMusicPath()
+	info, ok := library.Classify(root, filePath)
+	if !ok || !info.Indexable {
+		return false
+	}
+	if info.Class == library.ClassStaging || info.Class == library.ClassPending {
+		return library.IsCompleteMP3(filePath)
+	}
+	return true
 }
 
 // doScanAndImport 执行实际的扫描和导入操作
@@ -668,7 +716,7 @@ func (s *SongService) doScanAndImport(ctx context.Context, reimport bool, scopeR
 		s.scanProgressManager.Fail(fmt.Errorf("failed to scan files: %w", err))
 		return
 	}
-	files := scanResult.AudioFiles
+	files, fileInfos := s.classifyScannedFiles(scanResult.AudioFiles)
 
 	select {
 	case <-cancelCh:
@@ -734,6 +782,17 @@ func (s *SongService) doScanAndImport(ctx context.Context, reimport bool, scopeR
 		item := scanProcessItem{filePath: filePath}
 		if exists {
 			item.existingSongID = info.SongID
+		}
+		if pinfo, ok := fileInfos[filePath]; ok {
+			item.libraryTier, item.libraryState = pinfo.Tier, pinfo.State
+			if exists && (info.LibraryTier != pinfo.Tier || info.LibraryState != pinfo.State) {
+				if err := s.songs.UpdateLibraryState(ctx, info.SongID, pinfo.Tier, pinfo.State); err != nil {
+					slog.Warn("回填曲库档位状态失败", "songId", info.SongID, "err", err)
+				} else {
+					info.LibraryTier, info.LibraryState = pinfo.Tier, pinfo.State
+					existingPaths[filePath] = info
+				}
+			}
 		}
 		toProcess = append(toProcess, item)
 	}
@@ -1151,6 +1210,10 @@ func (s *SongService) flushScanBatch(ctx context.Context, batch []scanExtractRes
 				}
 				song.Track = r.metadata.Track
 				song.Disc = r.metadata.Disc
+				if r.item.libraryTier != "" {
+					song.LibraryTier = r.item.libraryTier
+					song.LibraryState = r.item.libraryState
+				}
 				if shouldApplyScanLyric(song, r.metadata.Lyric) {
 					models.ApplyLyricToSong(song, r.metadata.Lyric, r.metadata.LyricSource)
 				}
@@ -1180,26 +1243,28 @@ func (s *SongService) flushScanBatch(ctx context.Context, batch []scanExtractRes
 				itemResults[i] = ProgressUpdateImported
 			} else {
 				song := &models.Song{
-					Type:       models.TypeLocal,
-					Title:      r.metadata.Title,
-					Artist:     artistDisplay(r.metadata),
-					Album:      r.metadata.Album,
-					Duration:   r.metadata.Duration,
-					FilePath:   r.item.filePath,
-					Format:     r.metadata.Format,
-					BitRate:    r.metadata.BitRate,
-					SampleRate: r.metadata.SampleRate,
-					IsVideo:    r.metadata.IsVideo,
-					FileSize:   r.fileSize,
-					ISRC:       r.metadata.ISRC,
-					Track:      r.metadata.Track,
-					Disc:       r.metadata.Disc,
-					Year:       r.metadata.Year,
-					Genre:      r.metadata.Genre,
-					Language:   r.metadata.Language,
-					Style:      r.metadata.Style,
-					AddedAt:    time.Now(),
-					UpdatedAt:  time.Now(),
+					Type:         models.TypeLocal,
+					Title:        r.metadata.Title,
+					Artist:       artistDisplay(r.metadata),
+					Album:        r.metadata.Album,
+					Duration:     r.metadata.Duration,
+					FilePath:     r.item.filePath,
+					Format:       r.metadata.Format,
+					BitRate:      r.metadata.BitRate,
+					SampleRate:   r.metadata.SampleRate,
+					IsVideo:      r.metadata.IsVideo,
+					FileSize:     r.fileSize,
+					ISRC:         r.metadata.ISRC,
+					Track:        r.metadata.Track,
+					Disc:         r.metadata.Disc,
+					LibraryTier:  r.item.libraryTier,
+					LibraryState: r.item.libraryState,
+					Year:         r.metadata.Year,
+					Genre:        r.metadata.Genre,
+					Language:     r.metadata.Language,
+					Style:        r.metadata.Style,
+					AddedAt:      time.Now(),
+					UpdatedAt:    time.Now(),
 				}
 				if !r.fileModTime.IsZero() {
 					mt := r.fileModTime
@@ -1284,7 +1349,7 @@ func (s *SongService) cleanStaleRecords(ctx context.Context, scannedFiles []stri
 			continue
 		}
 		if _, found := scannedPathSet[path]; !found {
-			if _, err := os.Stat(path); os.IsNotExist(err) {
+			if _, err := os.Stat(path); os.IsNotExist(err) || !s.isPathStillIndexable(path) {
 				staleIDs = append(staleIDs, info.SongID)
 				slog.Info("发现过期歌曲记录", "songId", info.SongID, "filePath", path)
 			}
@@ -1427,8 +1492,9 @@ type CleanResult struct {
 // 清理条件：文件不存在 或 文件路径在排除目录/路径中
 func (s *SongService) CleanInvalidSongs(ctx context.Context) (*CleanResult, error) {
 	filter := &database.SongFilter{
-		Type:  models.TypeLocal,
-		Limit: models.MaxPaginationLimit,
+		Type:               models.TypeLocal,
+		IncludeUnorganized: true,
+		Limit:              models.MaxPaginationLimit,
 	}
 
 	songs, err := s.songs.List(ctx, filter)
@@ -1451,7 +1517,7 @@ func (s *SongService) CleanInvalidSongs(ctx context.Context) (*CleanResult, erro
 			shouldClean = true
 			reason = "file_not_found"
 			result.FileNotFound++
-		} else if scanner != nil && scanner.IsFileInExcludedArea(song.FilePath) {
+		} else if scanner != nil && (scanner.IsFileInExcludedArea(song.FilePath) || !scanner.IsIndexableFile(song.FilePath)) {
 			shouldClean = true
 			reason = "in_excluded_dir"
 			result.InExcludedDir++
@@ -2111,7 +2177,7 @@ func (s *SongService) scanAndImport(ctx context.Context, reimport bool, scopeRoo
 		s.scanProgressManager.Fail(fmt.Errorf("failed to scan files: %w", err))
 		return
 	}
-	files := scanResult.AudioFiles
+	files, fileInfos := s.classifyScannedFiles(scanResult.AudioFiles)
 
 	select {
 	case <-cancelCh:
@@ -2177,6 +2243,17 @@ func (s *SongService) scanAndImport(ctx context.Context, reimport bool, scopeRoo
 		item := scanProcessItem{filePath: filePath}
 		if exists {
 			item.existingSongID = info.SongID
+		}
+		if pinfo, ok := fileInfos[filePath]; ok {
+			item.libraryTier, item.libraryState = pinfo.Tier, pinfo.State
+			if exists && (info.LibraryTier != pinfo.Tier || info.LibraryState != pinfo.State) {
+				if err := s.songs.UpdateLibraryState(ctx, info.SongID, pinfo.Tier, pinfo.State); err != nil {
+					slog.Warn("回填曲库档位状态失败", "songId", info.SongID, "err", err)
+				} else {
+					info.LibraryTier, info.LibraryState = pinfo.Tier, pinfo.State
+					existingPaths[filePath] = info
+				}
+			}
 		}
 		toProcess = append(toProcess, item)
 	}
@@ -2428,6 +2505,10 @@ func (s *SongService) flushScanBatchWithReset(ctx context.Context, batch []scanE
 				}
 				song.Track = r.metadata.Track
 				song.Disc = r.metadata.Disc
+				if r.item.libraryTier != "" {
+					song.LibraryTier = r.item.libraryTier
+					song.LibraryState = r.item.libraryState
+				}
 				if shouldApplyScanLyric(song, r.metadata.Lyric) {
 					models.ApplyLyricToSong(song, r.metadata.Lyric, r.metadata.LyricSource)
 				}
@@ -2490,26 +2571,28 @@ func (s *SongService) flushScanBatchWithReset(ctx context.Context, batch []scanE
 				itemResults[i] = ProgressUpdateImported
 			} else {
 				song := &models.Song{
-					Type:       models.TypeLocal,
-					Title:      r.metadata.Title,
-					Artist:     artistDisplay(r.metadata),
-					Album:      r.metadata.Album,
-					Duration:   r.metadata.Duration,
-					FilePath:   r.item.filePath,
-					Format:     r.metadata.Format,
-					BitRate:    r.metadata.BitRate,
-					SampleRate: r.metadata.SampleRate,
-					IsVideo:    r.metadata.IsVideo,
-					FileSize:   r.fileSize,
-					ISRC:       r.metadata.ISRC,
-					Track:      r.metadata.Track,
-					Disc:       r.metadata.Disc,
-					Year:       r.metadata.Year,
-					Genre:      r.metadata.Genre,
-					Language:   r.metadata.Language,
-					Style:      r.metadata.Style,
-					AddedAt:    time.Now(),
-					UpdatedAt:  time.Now(),
+					Type:         models.TypeLocal,
+					Title:        r.metadata.Title,
+					Artist:       artistDisplay(r.metadata),
+					Album:        r.metadata.Album,
+					Duration:     r.metadata.Duration,
+					FilePath:     r.item.filePath,
+					Format:       r.metadata.Format,
+					BitRate:      r.metadata.BitRate,
+					SampleRate:   r.metadata.SampleRate,
+					IsVideo:      r.metadata.IsVideo,
+					FileSize:     r.fileSize,
+					ISRC:         r.metadata.ISRC,
+					Track:        r.metadata.Track,
+					Disc:         r.metadata.Disc,
+					LibraryTier:  r.item.libraryTier,
+					LibraryState: r.item.libraryState,
+					Year:         r.metadata.Year,
+					Genre:        r.metadata.Genre,
+					Language:     r.metadata.Language,
+					Style:        r.metadata.Style,
+					AddedAt:      time.Now(),
+					UpdatedAt:    time.Now(),
 				}
 				if !r.fileModTime.IsZero() {
 					mt := r.fileModTime

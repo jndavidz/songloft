@@ -26,8 +26,11 @@ func TestScanAndImportDSFWithDefaultConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"sample.dsf", "sample.DSF"} {
-		path := filepath.Join(root, name)
+	for _, name := range []string{"lossless/sample.dsf", "lossless/sample.DSF"} {
+		path := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.WriteFile(path, sample, 0644); err != nil {
 			t.Fatal(err)
 		}

@@ -33,15 +33,39 @@ func NewAutoScanner(songService *SongService, configService *ConfigService) *Aut
 	}
 }
 
-func (a *AutoScanner) GetConfig() AutoScanConfig {
+// LoadAutoScanConfig 读取自动扫描配置。
+// 历史/部署默认把 auto_scan/scan_interval 存在 scan_config 键里（迁移 0001），
+// 而业务设置端点写 auto_scan 键。这里以 scan_config 为底、auto_scan 键存在时覆盖，
+// 修复「配置了 scan_config.auto_scan=true 但自动扫描从未启动」的缺口。
+func LoadAutoScanConfig(configService *ConfigService) AutoScanConfig {
 	cfg := AutoScanConfig{
 		Enabled:         false,
 		IntervalSeconds: 3600,
 	}
-	if a.configService != nil {
-		_ = a.configService.GetJSON("auto_scan", &cfg)
+	if configService == nil {
+		return cfg
+	}
+	var scanCfg struct {
+		AutoScan     *bool `json:"auto_scan"`
+		ScanInterval *int  `json:"scan_interval"`
+	}
+	if err := configService.GetJSON("scan_config", &scanCfg); err == nil {
+		if scanCfg.AutoScan != nil {
+			cfg.Enabled = *scanCfg.AutoScan
+		}
+		if scanCfg.ScanInterval != nil && *scanCfg.ScanInterval > 0 {
+			cfg.IntervalSeconds = *scanCfg.ScanInterval
+		}
+	}
+	var override AutoScanConfig
+	if err := configService.GetJSON("auto_scan", &override); err == nil {
+		cfg = override
 	}
 	return cfg
+}
+
+func (a *AutoScanner) GetConfig() AutoScanConfig {
+	return LoadAutoScanConfig(a.configService)
 }
 
 func (a *AutoScanner) ApplyConfig(cfg AutoScanConfig) {

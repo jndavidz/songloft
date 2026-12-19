@@ -16,14 +16,14 @@ func setupTestMusicDir(t *testing.T) string {
 
 	// 创建测试文件
 	testFiles := []string{
-		"song1.mp3",
-		"song2.flac",
-		"song3.wav",
-		"song4.m4a",
-		"subdir/song5.mp3",
-		"@eaDir/ignore.mp3", // 应该被排除
-		"tmpdir/ignore.mp3", // 应该被排除
-		"readme.txt",        // 非音频文件
+		"mp3/song1.mp3",
+		"mp3/song2.flac",
+		"mp3/song3.wav",
+		"mp3/song4.m4a",
+		"mp3/subdir/song5.mp3",
+		"mp3/@eaDir/ignore.mp3", // 应该被排除
+		"mp3/tmpdir/ignore.mp3", // 应该被排除
+		"readme.txt",            // 非音频文件
 	}
 
 	for _, file := range testFiles {
@@ -221,7 +221,7 @@ func TestGetFileInfo(t *testing.T) {
 	scanner := NewScanner(config)
 
 	// 测试获取存在的文件信息
-	testFile := filepath.Join(tmpDir, "song1.mp3")
+	testFile := filepath.Join(tmpDir, "mp3", "song1.mp3")
 	info, err := scanner.GetFileInfo(testFile)
 	if err != nil {
 		t.Errorf("GetFileInfo() error = %v", err)
@@ -250,9 +250,9 @@ func TestScanWithNestedDirs(t *testing.T) {
 
 	// 创建嵌套目录结构
 	dirs := []string{
-		"artist1/album1",
-		"artist1/album2",
-		"artist2/album1",
+		"mp3/artist1/album1",
+		"mp3/artist1/album2",
+		"mp3/artist2/album1",
 	}
 	for _, dir := range dirs {
 		if err := os.MkdirAll(filepath.Join(tmpDir, dir), 0755); err != nil {
@@ -262,9 +262,9 @@ func TestScanWithNestedDirs(t *testing.T) {
 
 	// 创建音频文件
 	files := []string{
-		"artist1/album1/song1.mp3",
-		"artist1/album2/song2.mp3",
-		"artist2/album1/song3.mp3",
+		"mp3/artist1/album1/song1.mp3",
+		"mp3/artist1/album2/song2.mp3",
+		"mp3/artist2/album1/song3.mp3",
 	}
 	for _, file := range files {
 		fullPath := filepath.Join(tmpDir, file)
@@ -301,7 +301,10 @@ func TestScanWithSymlinks(t *testing.T) {
 	defer os.RemoveAll(tmpDir)
 
 	// 创建真实文件
-	realFile := filepath.Join(tmpDir, "real.mp3")
+	realFile := filepath.Join(tmpDir, "mp3", "real.mp3")
+	if err := os.MkdirAll(filepath.Dir(realFile), 0755); err != nil {
+		t.Fatalf("failed to create dir: %v", err)
+	}
 	if err := os.WriteFile(realFile, []byte("test"), 0644); err != nil {
 		t.Fatalf("failed to create file: %v", err)
 	}
@@ -336,7 +339,10 @@ func TestScanWithMixedFormats(t *testing.T) {
 	// 创建不同格式的文件（mp4 为音视频混合容器，应被识别为音频；txt/jpg 应被忽略）
 	formats := []string{"mp3", "flac", "wav", "ape", "ogg", "m4a", "mp4", "txt", "jpg"}
 	for _, format := range formats {
-		file := filepath.Join(tmpDir, "test."+format)
+		file := filepath.Join(tmpDir, "mp3", "test."+format)
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatalf("failed to create dir: %v", err)
+		}
 		if err := os.WriteFile(file, []byte("test"), 0644); err != nil {
 			t.Fatalf("failed to create file: %v", err)
 		}
@@ -625,10 +631,10 @@ func TestScanFilesWithCueInDirs_ScopedToSubdir(t *testing.T) {
 	defer os.RemoveAll(tmpDir)
 
 	files := []string{
-		"A/a1.mp3",
-		"A/a2.mp3",
-		"B/b1.mp3",
-		"C/c1.mp3",
+		"mp3/A/a1.mp3",
+		"mp3/A/a2.mp3",
+		"mp3/B/b1.mp3",
+		"mp3/C/c1.mp3",
 	}
 	for _, f := range files {
 		full := filepath.Join(tmpDir, f)
@@ -644,7 +650,7 @@ func TestScanFilesWithCueInDirs_ScopedToSubdir(t *testing.T) {
 	scanner := NewScanner(config)
 
 	// 只扫 A 和 B，不该出现 C。
-	roots := []string{filepath.Join(tmpDir, "A"), filepath.Join(tmpDir, "B")}
+	roots := []string{filepath.Join(tmpDir, "mp3", "A"), filepath.Join(tmpDir, "mp3", "B")}
 	result, err := scanner.ScanFilesWithCueInDirs(context.Background(), roots, nil)
 	if err != nil {
 		t.Fatalf("ScanFilesWithCueInDirs() error = %v", err)
@@ -671,7 +677,7 @@ func TestScanFilesWithCueInDirs_OverlappingRootsNoDuplicates(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	full := filepath.Join(tmpDir, "A", "sub", "s.mp3")
+	full := filepath.Join(tmpDir, "mp3", "A", "sub", "s.mp3")
 	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -683,7 +689,7 @@ func TestScanFilesWithCueInDirs_OverlappingRootsNoDuplicates(t *testing.T) {
 	scanner := NewScanner(config)
 
 	// 同时传父目录 A 和其子目录 A/sub，s.mp3 只应出现一次。
-	roots := []string{filepath.Join(tmpDir, "A"), filepath.Join(tmpDir, "A", "sub")}
+	roots := []string{filepath.Join(tmpDir, "mp3", "A"), filepath.Join(tmpDir, "mp3", "A", "sub")}
 	result, err := scanner.ScanFilesWithCueInDirs(context.Background(), roots, nil)
 	if err != nil {
 		t.Fatalf("ScanFilesWithCueInDirs() error = %v", err)
@@ -715,7 +721,7 @@ func TestScanFilesWithCueInDirs_SkipsMissingRootScansRest(t *testing.T) {
 	}
 	defer os.RemoveAll(tmpDir)
 
-	full := filepath.Join(tmpDir, "A", "a1.mp3")
+	full := filepath.Join(tmpDir, "mp3", "A", "a1.mp3")
 	if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -727,7 +733,7 @@ func TestScanFilesWithCueInDirs_SkipsMissingRootScansRest(t *testing.T) {
 	scanner := NewScanner(config)
 
 	// A 存在、B 不存在：应跳过 B、正常扫到 A 的文件，不报错。
-	roots := []string{filepath.Join(tmpDir, "A"), filepath.Join(tmpDir, "B")}
+	roots := []string{filepath.Join(tmpDir, "mp3", "A"), filepath.Join(tmpDir, "mp3", "B")}
 	result, err := scanner.ScanFilesWithCueInDirs(context.Background(), roots, nil)
 	if err != nil {
 		t.Fatalf("ScanFilesWithCueInDirs() with one missing root should not error: %v", err)
@@ -741,8 +747,8 @@ func TestScanFilesWithCue_LyricDirs(t *testing.T) {
 	dir := t.TempDir()
 
 	// Create subdirs with and without lrc
-	withLrc := filepath.Join(dir, "with_lrc")
-	noLrc := filepath.Join(dir, "no_lrc")
+	withLrc := filepath.Join(dir, "mp3", "with_lrc")
+	noLrc := filepath.Join(dir, "mp3", "no_lrc")
 	os.MkdirAll(withLrc, 0755)
 	os.MkdirAll(noLrc, 0755)
 

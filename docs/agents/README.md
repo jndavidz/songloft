@@ -11,6 +11,7 @@
 | 文档 | 分级 | 定位 | 状态 |
 |---|---|---|---|
 | [../managed-playback.md](../managed-playback.md) | L1 权威 | 托管播放服务契约：本仓责任区 = 当前项准备 / 固定表示与票据化媒体服务 / 听音事件 / BFF 交接状态机 / ingest；**LX06 队列与命令仲裁归 bridge，本仓不建第二队列**。接口定义见 `docs/swagger.json`（`/managed/*` 与 `/media`） | 现行；跨项目主 spec = `repos: open-xiaoai/.scratch/music-voice-managed-playback/spec.md` |
+| [../unified-music-library.md](../unified-music-library.md) | L1 权威 | 统一音乐库 Songloft 侧契约：布局与索引边界、整理器/CLI/触发/待入库与 promote、本地检索契约、managed prepare local、下载模板与落点、点播触发下载；`/api/v1/library/*` 与 `/library` | 现行（S-01~S-07 实现）；跨项目主 spec = `repos: open-xiaoai/.scratch/unified-music-library/spec.md` |
 | [../plan/songloft-deployment-and-integration-20261028.md](../plan/songloft-deployment-and-integration-20261028.md) | L3 计划 | NAS 部署现状与生态集成调查：与 musicdl（kwqq-api）、open-xiaoai（bridge + LX06）的交互关系、能力面与缺口 | 2026-10-28 基线；**结论为该时点取证，现状以代码与 NAS 实测为准** |
 | [../plan/dlna-lyrics-follow.md](../plan/dlna-lyrics-follow.md) | 墓碑 | 🪦 已迁至 `repos: open-xiaoai/docs/plan/pending-followups/SL-001-dlna-lyrics-follow.md` | **勿据其判断现状** |
 | [../adr/0001-upstream-doc-fork-divergence.md](../adr/0001-upstream-doc-fork-divergence.md) | L1 权威 | 上游文档 fork 分歧登记：9 个被改上游文件的逐个判定 + `AGENTS.md` / `AGENTS.en.md` 受控例外条款 + 同步策略 | 已定案（2026-12-13）；**每次上游同步后重跑其差异表**，新增被改上游文件必须登记 |

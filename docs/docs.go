@@ -2501,6 +2501,217 @@ const docTemplate = `{
                 }
             }
         },
+        "/library": {
+            "get": {
+                "description": "首版简单 Web 页面：查看待入库清单、合规读数与预排最终路径，逐条/批量确认入库。页面为公开静态资源，接口调用需携带登录 token。",
+                "produces": [
+                    "text/html"
+                ],
+                "tags": [
+                    "歌曲管理"
+                ],
+                "summary": "待入库管理页面",
+                "responses": {
+                    "200": {
+                        "description": "HTML 页面",
+                        "schema": {
+                            "type": "string"
+                        }
+                    }
+                }
+            }
+        },
+        "/library/local-search": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "在本地 mp3 检索域（mp3/、lossless/ 与 staging 已完成下载的 mp3，含待入库区）检索曲目。artist/title 按规范化文本精确匹配（去首尾/连续空格、全半角折叠、统一小写）；keyword 为子串匹配；tier/state 可选过滤。返回曲目身份（kind=local + song_id）、所在档位/状态（正式 mp3/lossless 或未整理 staging）及歌手/歌名等检索字段。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "歌曲管理"
+                ],
+                "summary": "本地曲目检索（bridge 本地优先）",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "规范化后精确匹配歌手",
+                        "name": "artist",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "规范化后精确匹配歌名",
+                        "name": "title",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "关键字（title/artist/album 子串）",
+                        "name": "keyword",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "档位过滤：lossless/mp3/staging",
+                        "name": "tier",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "状态过滤：organized/unorganized",
+                        "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "返回上限（默认 200，最大 1000）",
+                        "name": "limit",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "items/total",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "服务器错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/library/organizer/status": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "返回整理器运行状态、巡检周期、最近一次巡检时间、处理计数与最近事件（含隔离/失败原因摘要）。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "歌曲管理"
+                ],
+                "summary": "获取统一整理器状态",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/services.LibraryOrganizerStatus"
+                        }
+                    }
+                }
+            }
+        },
+        "/library/pending": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "读取整理器生成的合规记录并实时复验待入库文件（重算哈希/门禁/规范路径），返回待确认项、合规读数与预排最终路径。不移动任何文件。",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "歌曲管理"
+                ],
+                "summary": "获取待入库清单",
+                "responses": {
+                    "200": {
+                        "description": "items 待入库项列表，total 总数",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "500": {
+                        "description": "服务器错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/library/promote": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "人工选择待入库项后执行 promote：重算哈希并复验全部规则与规范路径，通过才移入库根并更新曲库索引；不一致则拒绝并保留现场。目标已存在且内容一致时跳过并清理待入库源文件；内容不同时进冲突隔离区。幂等且并发安全。",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "歌曲管理"
+                ],
+                "summary": "人工确认入库（promote）",
+                "parameters": [
+                    {
+                        "description": "待入库项 ID（id 或 ids）",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/handlers.promoteRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "results 每项结果，ok 是否全部成功",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "400": {
+                        "description": "请求格式错误或缺少 ID",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    },
+                    "500": {
+                        "description": "服务器错误",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/logs/export": {
             "get": {
                 "security": [
@@ -2957,7 +3168,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "只准备当前项：resolve→下载→校验≤320k MP3→冻结 final 表示，返回短期票据媒体地址；不预取队列。",
+                "description": "只准备当前项：remote 曲目走 resolve→下载→校验≤320k MP3→冻结 final 表示；支持 kind=local + song_id（或 ref.kind=local），跳过 resolve/下载并校验本地 mp3 后直接复制为 final 表示（不转码、不改源文件）；返回短期票据媒体地址；不预取队列。",
                 "consumes": [
                     "application/json"
                 ],
@@ -2970,7 +3181,7 @@ const docTemplate = `{
                 "summary": "准备当前曲的固定表示",
                 "parameters": [
                     {
-                        "description": "session/epoch/entry/ref",
+                        "description": "session/epoch/entry/ref 或 kind=local+song_id",
                         "name": "request",
                         "in": "body",
                         "required": true,
@@ -6622,7 +6833,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "返回自动扫描的启用状态和扫描间隔（秒）。默认关闭，间隔 3600 秒（1 小时）。",
+                "description": "返回自动扫描的启用状态和扫描间隔（秒）。配置以 scan_config 为底（迁移默认 auto_scan=true、间隔 3600 秒），auto_scan 键存在时覆盖。",
                 "produces": [
                     "application/json"
                 ],
@@ -14185,6 +14396,20 @@ const docTemplate = `{
                 }
             }
         },
+        "handlers.promoteRequest": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
         "handlers.proxyAllowlistSettingRequest": {
             "type": "object",
             "properties": {
@@ -15725,6 +15950,14 @@ const docTemplate = `{
                     "type": "string",
                     "example": "国语"
                 },
+                "library_state": {
+                    "description": "统一曲库状态：organized/unorganized",
+                    "type": "string"
+                },
+                "library_tier": {
+                    "description": "统一曲库档位：lossless/mp3/staging",
+                    "type": "string"
+                },
                 "lyric_remote_url": {
                     "description": "lyric_source=url 时的原始 URL(运行时由 LyricFetcher 拉取)",
                     "type": "string"
@@ -16280,6 +16513,33 @@ const docTemplate = `{
                 }
             }
         },
+        "services.LibraryOrganizerStatus": {
+            "type": "object",
+            "properties": {
+                "counters": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "integer",
+                        "format": "int64"
+                    }
+                },
+                "last_patrol_at": {
+                    "type": "string"
+                },
+                "patrol_period": {
+                    "type": "string"
+                },
+                "recent": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OrganizerEvent"
+                    }
+                },
+                "running": {
+                    "type": "boolean"
+                }
+            }
+        },
         "services.MetadataRefreshProgress": {
             "type": "object",
             "properties": {
@@ -16339,6 +16599,33 @@ const docTemplate = `{
                 },
                 "id": {
                     "type": "integer"
+                },
+                "status": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.OrganizerEvent": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "attempts": {
+                    "type": "integer"
+                },
+                "error": {
+                    "type": "string"
+                },
+                "event": {
+                    "description": "notify / patrol / manual / ingest",
+                    "type": "string"
+                },
+                "file": {
+                    "type": "string"
+                },
+                "final_path": {
+                    "type": "string"
                 },
                 "status": {
                     "type": "string"

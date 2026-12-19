@@ -117,6 +117,9 @@ type Song struct {
 	CueStartSeconds     float64 `json:"-"`                                                 // CUE track 在源音频中的起始秒数
 	CueEndSeconds       float64 `json:"-"`                                                 // CUE track 在源音频中的结束秒数（0 表示到文件末尾）
 
+	LibraryTier  string `json:"library_tier,omitempty"`  // 统一曲库档位：lossless/mp3/staging
+	LibraryState string `json:"library_state,omitempty"` // 统一曲库状态：organized/unorganized
+
 	AddedAt         time.Time  `json:"added_at" example:"2024-01-01T12:00:00Z"`   // 添加时间
 	UpdatedAt       time.Time  `json:"updated_at" example:"2024-01-01T12:00:00Z"` // 最后更新时间
 	FileModifiedAt  *time.Time `json:"file_modified_at,omitempty"`                // 文件修改时间(mtime，本地歌曲扫描时记录；未知为 nil)

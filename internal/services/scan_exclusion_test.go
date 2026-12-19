@@ -9,7 +9,7 @@ import (
 
 func TestScanExclusionDiagnostics(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"allowed/song.mp3", "yt-dlp/album/a.mp3", "yt-dlp/album/b.mp3", ".cache/sub/a.mp3"} {
+	for _, name := range []string{"mp3/allowed/song.mp3", "mp3/yt-dlp/album/a.mp3", "mp3/yt-dlp/album/b.mp3", "mp3/.cache/sub/a.mp3"} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			t.Fatal(err)
@@ -18,11 +18,11 @@ func TestScanExclusionDiagnostics(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	scanner := NewScanner(&ScanConfig{MusicPath: root, ExcludePaths: []string{filepath.Join(root, "yt-dlp")}, ExcludeDirs: []string{".cache"}, SupportedFormats: []string{"mp3"}})
+	scanner := NewScanner(&ScanConfig{MusicPath: root, ExcludePaths: []string{filepath.Join(root, "mp3", "yt-dlp")}, ExcludeDirs: []string{".cache"}, SupportedFormats: []string{"mp3"}})
 
 	// Validation checks inherited rules, including nonexistent descendants, without
 	// walking subdirectories or treating similarly prefixed names as matches.
-	validation := scanner.ValidateRoots([]string{filepath.Join(root, "yt-dlp", "album"), filepath.Join(root, ".cache", "missing"), filepath.Join(root, "yt-dlp-other")})
+	validation := scanner.ValidateRoots([]string{filepath.Join(root, "mp3", "yt-dlp", "album"), filepath.Join(root, "mp3", ".cache", "missing"), filepath.Join(root, "mp3", "yt-dlp-other")})
 	if len(validation.Paths) != 1 || len(validation.ExcludedDirectories) != 2 {
 		t.Fatalf("validation: %+v", validation)
 	}
@@ -30,7 +30,7 @@ func TestScanExclusionDiagnostics(t *testing.T) {
 		t.Fatalf("rules: %+v", validation)
 	}
 
-	for _, roots := range [][]string{nil, {filepath.Join(root, "yt-dlp", "album"), filepath.Join(root, "allowed"), filepath.Join(root, ".cache")}} {
+	for _, roots := range [][]string{nil, {filepath.Join(root, "mp3", "yt-dlp", "album"), filepath.Join(root, "mp3", "allowed"), filepath.Join(root, "mp3", ".cache")}} {
 		result, err := scanner.ScanFilesWithCueInDirs(context.Background(), roots, nil)
 		if err != nil {
 			t.Fatal(err)

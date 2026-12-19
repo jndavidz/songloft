@@ -21,6 +21,10 @@
 - resolve（kwqq v2）→ 下载 → 校验（实际编解码、MP3 帧、时长、大小、逐帧码率 ≤320k）
   → 冻结 `managed/<digest>/final.mp3`。校验或转码失败即失败，**绝不回落原始字节**。
 - AAC 只接受 `requires_transcode` 的归一化输入；其他调用方与加密件拒绝。
+- **本地曲目分支（S-05）**：`POST /managed/prepare` 支持 `kind=local + song_id`，跳过 resolve/下载；
+  校验本地 mp3（正式 `mp3/` 或 staging 已完成下载 mp3，拒绝隔离区/临时/不完整/缺失/lossless）后复制为
+  `managed/<digest>/final.mp3` 固定表示（不转码、不修改源文件）；票据/代次/撤票语义与在线曲一致。
+  详见 [unified-music-library.md](unified-music-library.md)。
 
 ## 票据与媒体服务（S-04/S-05）
 

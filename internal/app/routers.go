@@ -64,6 +64,10 @@ func (a *App) setupRouter() {
 	if a.managedHandler != nil {
 		a.router.Get("/media", a.managedHandler.MediaHandler)
 	}
+	// 待入库管理 Web 页面（页面公开，接口仍需登录 token）。
+	if a.libraryService != nil {
+		a.router.Get("/library", handlers.NewLibraryHandler(a.libraryService).Page)
+	}
 
 	// API v1 路由组
 	a.setupAPIV1Router()
@@ -102,6 +106,7 @@ func (a *App) setupAPIV1Router() {
 	songHandler.SetConfigService(a.configService)
 	songHandler.SetURLResolver(a.urlResolver)
 	songHandler.SetPlayHistoryRecorder(a.playHistoryService)
+	songHandler.SetLibraryDownloadService(a.libraryDownloads)
 	thumbCache := services.NewCoverThumbCache(filepath.Dir(a.config.DBPath))
 	songHandler.SetThumbCache(thumbCache)
 	playlistHandler := handlers.NewPlaylistHandler(a.playlistService, a.songService)
@@ -135,7 +140,7 @@ func (a *App) setupAPIV1Router() {
 		switch key {
 		case "music_path":
 			musicPathChanged()
-		case "auto_scan":
+		case "auto_scan", "scan_config":
 			cfg := a.autoScanner.GetConfig()
 			a.autoScanner.ApplyConfig(cfg)
 		case plugincred.ModeConfigKey, plugincred.LegacyUntilConfigKey:
@@ -195,6 +200,10 @@ func (a *App) setupAPIV1Router() {
 			// 托管播放入口（S-03…S-09）
 			if a.managedHandler != nil {
 				a.managedHandler.RegisterRoutes(r)
+			}
+			// 统一音乐库：待入库/promote/本地检索契约/整理器状态
+			if a.libraryService != nil {
+				handlers.NewLibraryHandler(a.libraryService).RegisterRoutes(r)
 			}
 
 			r.Group(func(r chi.Router) {

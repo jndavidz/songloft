@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -859,20 +860,15 @@ type AutoScanSetting struct {
 
 // GetAutoScanSetting GET /api/v1/settings/auto-scan
 // @Summary 获取自动扫描配置
-// @Description 返回自动扫描的启用状态和扫描间隔（秒）。默认关闭，间隔 3600 秒（1 小时）。
+// @Description 返回自动扫描的启用状态和扫描间隔（秒）。配置以 scan_config 为底（迁移默认 auto_scan=true、间隔 3600 秒），auto_scan 键存在时覆盖。
 // @Tags 扫描管理
 // @Produce json
 // @Success 200 {object} AutoScanSetting
 // @Security BearerAuth
 // @Router /settings/auto-scan [get]
 func (h *ScanHandler) GetAutoScanSetting(w http.ResponseWriter, r *http.Request) {
-	cfg := AutoScanSetting{
-		Enabled:         false,
-		IntervalSeconds: 3600,
-	}
-	if h.configService != nil {
-		_ = h.configService.GetJSON(autoScanConfigKey, &cfg)
-	}
+	loaded := services.LoadAutoScanConfig(h.configService)
+	cfg := AutoScanSetting{Enabled: loaded.Enabled, IntervalSeconds: loaded.IntervalSeconds}
 	respondJSON(w, http.StatusOK, cfg)
 }
 
@@ -905,6 +901,15 @@ func (h *ScanHandler) UpdateAutoScanSetting(w http.ResponseWriter, r *http.Reque
 	if err := h.configService.SetJSON(autoScanConfigKey, req); err != nil {
 		respondError(w, http.StatusInternalServerError, "保存配置失败", err)
 		return
+	}
+	// 同步合并进 scan_config（默认配置所在键），避免通用配置编辑器与业务端点显示不一致。
+	var scanCfg map[string]any
+	if err := h.configService.GetJSON("scan_config", &scanCfg); err == nil && scanCfg != nil {
+		scanCfg["auto_scan"] = req.Enabled
+		scanCfg["scan_interval"] = req.IntervalSeconds
+		if err := h.configService.SetJSON("scan_config", scanCfg); err != nil {
+			slog.Warn("同步 scan_config 自动扫描字段失败", "error", err)
+		}
 	}
 	if h.onAutoScanChanged != nil {
 		cfg := services.AutoScanConfig{

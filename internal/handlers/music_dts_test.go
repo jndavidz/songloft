@@ -26,7 +26,10 @@ func TestScanAndPlayDTS(t *testing.T) {
 		t.Skip("ffprobe not available")
 	}
 	root := t.TempDir()
-	src := filepath.Join(root, "Surround.dts")
+	src := filepath.Join(root, "lossless", "Surround.dts")
+	if err := os.MkdirAll(filepath.Dir(src), 0755); err != nil {
+		t.Fatal(err)
+	}
 	cmd := exec.Command(ffmpeg, "-v", "error", "-f", "lavfi",
 		"-i", "sine=frequency=800:sample_rate=48000:duration=4",
 		"-af", "pan=5.1|FL=c0|FR=c0|FC=c0|LFE=c0|BL=c0|BR=c0",
@@ -38,7 +41,7 @@ func TestScanAndPlayDTS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	uppercase := filepath.Join(root, "Uppercase.DTS")
+	uppercase := filepath.Join(root, "lossless", "Uppercase.DTS")
 	if err := os.WriteFile(uppercase, raw, 0600); err != nil {
 		t.Fatal(err)
 	}

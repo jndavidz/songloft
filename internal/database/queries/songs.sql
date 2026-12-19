@@ -10,7 +10,8 @@ SELECT id, type, title, artist, album, duration, file_path, url,
     cue_source_path, cue_track_index, cue_audio_path,
     file_modified_at, track, language, style, is_video,
     cue_start_seconds, cue_end_seconds, fingerprint_attempted_at,
-    fingerprint_error, disc, rating, radio_mode, metadata_override_mask, metadata_edited_at, radio_detected_mode, bypass_cache, media_revision
+    fingerprint_error, disc, rating, radio_mode, metadata_override_mask, metadata_edited_at, radio_detected_mode, bypass_cache, media_revision,
+    library_tier, library_state
 FROM songs WHERE id = ?;
 
 -- name: CreateSong :execlastid
@@ -24,8 +25,8 @@ INSERT INTO songs (
     isrc, track, disc,
     cue_source_path, cue_track_index, cue_audio_path,
     file_modified_at, is_video,
-    cue_start_seconds, cue_end_seconds, rating, radio_mode, bypass_cache
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    cue_start_seconds, cue_end_seconds, rating, radio_mode, bypass_cache, library_tier, library_state
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: UpdateSong :execrows
 UPDATE songs SET
@@ -39,7 +40,8 @@ UPDATE songs SET
     isrc = ?, track = ?, disc = ?,
     cue_source_path = ?, cue_track_index = ?, cue_audio_path = ?,
     file_modified_at = ?, is_video = ?,
-    cue_start_seconds = ?, cue_end_seconds = ?, rating = ?, radio_mode = ?, bypass_cache = ?
+    cue_start_seconds = ?, cue_end_seconds = ?, rating = ?, radio_mode = ?, bypass_cache = ?,
+    library_tier = ?, library_state = ?
 WHERE id = ?;
 
 -- name: UpdateRadioDetectedMode :execrows
@@ -67,11 +69,11 @@ UPDATE songs SET plugin_entry_path = ?, source_data = ?, updated_at = CURRENT_TI
 WHERE id = ?;
 
 -- name: ListLocalSongPaths :many
-SELECT id, file_path, duration, file_size, cue_source_path, lyric_source, file_modified_at FROM songs WHERE type = 'local';
+SELECT id, file_path, duration, file_size, cue_source_path, lyric_source, file_modified_at, library_tier, library_state FROM songs WHERE type = 'local';
 
 -- name: ListIndexedLocalTracks :many
 SELECT id, file_path, title, artist, album FROM songs
-WHERE type = 'local' AND file_path != ''
+WHERE type = 'local' AND file_path != '' AND library_state != 'unorganized'
 ORDER BY file_path, id;
 
 -- name: UpdateSongFileObservation :exec
@@ -195,7 +197,8 @@ SELECT id, type, title, artist, album, duration, file_path, url,
     cue_source_path, cue_track_index, cue_audio_path,
     file_modified_at, track, language, style, is_video,
     cue_start_seconds, cue_end_seconds, fingerprint_attempted_at,
-    fingerprint_error, disc, rating, radio_mode, metadata_override_mask, metadata_edited_at, radio_detected_mode, bypass_cache, media_revision
+    fingerprint_error, disc, rating, radio_mode, metadata_override_mask, metadata_edited_at, radio_detected_mode, bypass_cache, media_revision,
+    library_tier, library_state
 FROM songs WHERE cache_path != '';
 
 -- name: ListSongsNeedingMetadata :many

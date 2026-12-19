@@ -129,8 +129,8 @@ INSERT INTO songs (
     isrc, track, disc,
     cue_source_path, cue_track_index, cue_audio_path,
     file_modified_at, is_video,
-    cue_start_seconds, cue_end_seconds, rating, radio_mode, bypass_cache
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    cue_start_seconds, cue_end_seconds, rating, radio_mode, bypass_cache, library_tier, library_state
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 `
 
 type CreateSongParams struct {
@@ -173,6 +173,8 @@ type CreateSongParams struct {
 	Rating              int64
 	RadioMode           string
 	BypassCache         int64
+	LibraryTier         string
+	LibraryState        string
 }
 
 func (q *Queries) CreateSong(ctx context.Context, arg CreateSongParams) (int64, error) {
@@ -216,6 +218,8 @@ func (q *Queries) CreateSong(ctx context.Context, arg CreateSongParams) (int64, 
 		arg.Rating,
 		arg.RadioMode,
 		arg.BypassCache,
+		arg.LibraryTier,
+		arg.LibraryState,
 	)
 	if err != nil {
 		return 0, err
@@ -275,7 +279,8 @@ SELECT id, type, title, artist, album, duration, file_path, url,
     cue_source_path, cue_track_index, cue_audio_path,
     file_modified_at, track, language, style, is_video,
     cue_start_seconds, cue_end_seconds, fingerprint_attempted_at,
-    fingerprint_error, disc, rating, radio_mode, metadata_override_mask, metadata_edited_at, radio_detected_mode, bypass_cache, media_revision
+    fingerprint_error, disc, rating, radio_mode, metadata_override_mask, metadata_edited_at, radio_detected_mode, bypass_cache, media_revision,
+    library_tier, library_state
 FROM songs WHERE id = ?
 `
 
@@ -332,6 +337,8 @@ func (q *Queries) GetSongByID(ctx context.Context, id int64) (Song, error) {
 		&i.RadioDetectedMode,
 		&i.BypassCache,
 		&i.MediaRevision,
+		&i.LibraryTier,
+		&i.LibraryState,
 	)
 	return i, err
 }
@@ -565,7 +572,7 @@ func (q *Queries) ListFailedFingerprints(ctx context.Context) ([]ListFailedFinge
 
 const listIndexedLocalTracks = `-- name: ListIndexedLocalTracks :many
 SELECT id, file_path, title, artist, album FROM songs
-WHERE type = 'local' AND file_path != ''
+WHERE type = 'local' AND file_path != '' AND library_state != 'unorganized'
 ORDER BY file_path, id
 `
 
@@ -607,7 +614,7 @@ func (q *Queries) ListIndexedLocalTracks(ctx context.Context) ([]ListIndexedLoca
 }
 
 const listLocalSongPaths = `-- name: ListLocalSongPaths :many
-SELECT id, file_path, duration, file_size, cue_source_path, lyric_source, file_modified_at FROM songs WHERE type = 'local'
+SELECT id, file_path, duration, file_size, cue_source_path, lyric_source, file_modified_at, library_tier, library_state FROM songs WHERE type = 'local'
 `
 
 type ListLocalSongPathsRow struct {
@@ -618,6 +625,8 @@ type ListLocalSongPathsRow struct {
 	CueSourcePath  string
 	LyricSource    string
 	FileModifiedAt sql.NullTime
+	LibraryTier    string
+	LibraryState   string
 }
 
 func (q *Queries) ListLocalSongPaths(ctx context.Context) ([]ListLocalSongPathsRow, error) {
@@ -637,6 +646,8 @@ func (q *Queries) ListLocalSongPaths(ctx context.Context) ([]ListLocalSongPathsR
 			&i.CueSourcePath,
 			&i.LyricSource,
 			&i.FileModifiedAt,
+			&i.LibraryTier,
+			&i.LibraryState,
 		); err != nil {
 			return nil, err
 		}
@@ -872,7 +883,8 @@ SELECT id, type, title, artist, album, duration, file_path, url,
     cue_source_path, cue_track_index, cue_audio_path,
     file_modified_at, track, language, style, is_video,
     cue_start_seconds, cue_end_seconds, fingerprint_attempted_at,
-    fingerprint_error, disc, rating, radio_mode, metadata_override_mask, metadata_edited_at, radio_detected_mode, bypass_cache, media_revision
+    fingerprint_error, disc, rating, radio_mode, metadata_override_mask, metadata_edited_at, radio_detected_mode, bypass_cache, media_revision,
+    library_tier, library_state
 FROM songs WHERE cache_path != ''
 `
 
@@ -935,6 +947,8 @@ func (q *Queries) ListSongsWithCache(ctx context.Context) ([]Song, error) {
 			&i.RadioDetectedMode,
 			&i.BypassCache,
 			&i.MediaRevision,
+			&i.LibraryTier,
+			&i.LibraryState,
 		); err != nil {
 			return nil, err
 		}
@@ -1098,7 +1112,8 @@ UPDATE songs SET
     isrc = ?, track = ?, disc = ?,
     cue_source_path = ?, cue_track_index = ?, cue_audio_path = ?,
     file_modified_at = ?, is_video = ?,
-    cue_start_seconds = ?, cue_end_seconds = ?, rating = ?, radio_mode = ?, bypass_cache = ?
+    cue_start_seconds = ?, cue_end_seconds = ?, rating = ?, radio_mode = ?, bypass_cache = ?,
+    library_tier = ?, library_state = ?
 WHERE id = ?
 `
 
@@ -1142,6 +1157,8 @@ type UpdateSongParams struct {
 	Rating              int64
 	RadioMode           string
 	BypassCache         int64
+	LibraryTier         string
+	LibraryState        string
 	ID                  int64
 }
 
@@ -1186,6 +1203,8 @@ func (q *Queries) UpdateSong(ctx context.Context, arg UpdateSongParams) (int64, 
 		arg.Rating,
 		arg.RadioMode,
 		arg.BypassCache,
+		arg.LibraryTier,
+		arg.LibraryState,
 		arg.ID,
 	)
 	if err != nil {

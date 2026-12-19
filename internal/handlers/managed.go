@@ -10,11 +10,13 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"songloft/internal/services"
 	"songloft/internal/services/managed"
 	"songloft/internal/services/requestidentity"
 )
@@ -30,9 +32,11 @@ type ManagedHandler struct {
 	// ingestScan 单文件入库（app 装配期注入曲库扫描；nil 时 ingest 明确报错）。
 	ingestScan managed.ScanFunc
 	// bridge 是 BFF→bridge 的命令通道（B-08）；nil = 未配置，退回纯本地状态机。
-	bridge       *managed.BridgeClient
-	bridgeMu     sync.Mutex
-	bridgeStates map[string]*bridgeKeyState // "<session>|<epoch>" -> 该代次的桥接状态
+	bridge   *managed.BridgeClient
+	bridgeMu sync.Mutex
+	// libraryDownloads 点播在线曲旁路触发的异步入库下载（可选）。
+	libraryDownloads *services.LibraryDownloadService
+	bridgeStates     map[string]*bridgeKeyState // "<session>|<epoch>" -> 该代次的桥接状态
 }
 
 // bridgeKeyState 是单个 (session, epoch) 的桥接状态：**按代次**加锁建会话，
@@ -47,6 +51,11 @@ type bridgeKeyState struct {
 
 // SetIngestScanFunc 注入曲库扫描实现（app 装配期调用一次）。
 func (h *ManagedHandler) SetIngestScanFunc(f managed.ScanFunc) { h.ingestScan = f }
+
+// SetLibraryDownloadService 注入点播触发入库下载服务（S-07）。
+func (h *ManagedHandler) SetLibraryDownloadService(svc *services.LibraryDownloadService) {
+	h.libraryDownloads = svc
+}
 
 // SetBridgeClient 注入 bridge 命令客户端（未配置时保持 nil，BFF 只维护本地状态）。
 func (h *ManagedHandler) SetBridgeClient(c *managed.BridgeClient) {
@@ -227,10 +236,14 @@ func (h *ManagedHandler) SetQueue(w http.ResponseWriter, r *http.Request) {
 		Entries []struct {
 			Entry     string `json:"entry"`
 			RefDigest string `json:"ref_digest"`
+			Kind      string `json:"kind"`
+			SongID    int64  `json:"song_id"`
 			Ref       *struct {
+				Kind   string         `json:"kind"`
 				Source string         `json:"source"`
 				ID     string         `json:"id"`
 				Extra  map[string]any `json:"extra"`
+				SongID int64          `json:"song_id"`
 			} `json:"ref"`
 		} `json:"entries"`
 	}
@@ -242,7 +255,20 @@ func (h *ManagedHandler) SetQueue(w http.ResponseWriter, r *http.Request) {
 		entry := managed.QueueEntry{Entry: e.Entry, RefDigest: e.RefDigest}
 		if e.Ref != nil {
 			// 队列里保留完整身份：BFF→bridge 转发只发 source/id/extra，不发 URL
-			ref, err := managed.MakeRef(e.Ref.Source, e.Ref.ID, e.Ref.Extra, nil)
+			var ref *managed.Ref
+			var err error
+			if e.Ref.Kind == "local" || e.Ref.SongID > 0 || e.Kind == "local" || e.SongID > 0 || strings.EqualFold(e.Ref.Source, "local") {
+				id := e.Ref.SongID
+				if id == 0 {
+					id = e.SongID
+				}
+				if id == 0 {
+					id, _ = strconv.ParseInt(e.Ref.ID, 10, 64)
+				}
+				ref, err = managed.MakeLocalRef(id)
+			} else {
+				ref, err = managed.MakeRef(e.Ref.Source, e.Ref.ID, e.Ref.Extra, nil)
+			}
 			if err != nil {
 				respondJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 				return
@@ -510,33 +536,56 @@ func toInt(v any) (int, bool) {
 }
 
 // @Summary 准备当前曲的固定表示
-// @Description 只准备当前项：resolve→下载→校验≤320k MP3→冻结 final 表示，返回短期票据媒体地址；不预取队列。
+// @Description 只准备当前项：remote 曲目走 resolve→下载→校验≤320k MP3→冻结 final 表示；支持 kind=local + song_id（或 ref.kind=local），跳过 resolve/下载并校验本地 mp3 后直接复制为 final 表示（不转码、不改源文件）；返回短期票据媒体地址；不预取队列。
 // @Tags 托管播放
 // @Accept json
 // @Produce json
 // @Security BearerAuth
-// @Param request body map[string]interface{} true "session/epoch/entry/ref"
+// @Param request body map[string]interface{} true "session/epoch/entry/ref 或 kind=local+song_id"
 // @Success 202 {object} models.SuccessResponse
 // @Failure 400 {object} models.ErrorResponse
 // @Failure 401 {object} models.ErrorResponse
 // @Failure 422 {object} models.ErrorResponse "不可播放的候选（非 MP3/加密件/超码率）"
 // @Router /managed/prepare [post]
-// StartPrepare POST /managed/prepare：当前项准备（resolve→download→verify→ready）。
+// StartPrepare POST /managed/prepare：当前项准备（remote: resolve→download→verify→ready；local: 校验本地 mp3→复制表示→ready）。
 func (h *ManagedHandler) StartPrepare(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Session string `json:"session"`
 		Epoch   int64  `json:"epoch"`
 		Entry   string `json:"entry"`
+		Kind    string `json:"kind"`
+		SongID  int64  `json:"song_id"`
+		Title   string `json:"title"`
+		Artist  string `json:"artist"`
+		Album   string `json:"album"`
+		Track   string `json:"track"`
+		Disc    string `json:"disc"`
 		Ref     struct {
+			Kind   string         `json:"kind"`
 			Source string         `json:"source"`
 			ID     string         `json:"id"`
 			Extra  map[string]any `json:"extra"`
+			SongID int64          `json:"song_id"`
 		} `json:"ref"`
 	}
 	if !h.decode(w, r, &body) {
 		return
 	}
-	ref, err := managed.MakeRef(body.Ref.Source, body.Ref.ID, body.Ref.Extra, nil)
+	var ref *managed.Ref
+	var err error
+	localKind := body.Kind == "local" || body.Ref.Kind == "local" || body.SongID > 0 || body.Ref.SongID > 0 || strings.EqualFold(body.Ref.Source, "local")
+	if localKind {
+		songID := body.SongID
+		if songID == 0 {
+			songID = body.Ref.SongID
+		}
+		if songID == 0 {
+			songID, _ = strconv.ParseInt(body.Ref.ID, 10, 64)
+		}
+		ref, err = managed.MakeLocalRef(songID)
+	} else {
+		ref, err = managed.MakeRef(body.Ref.Source, body.Ref.ID, body.Ref.Extra, nil)
+	}
 	if err != nil {
 		respondJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
@@ -547,8 +596,15 @@ func (h *ManagedHandler) StartPrepare(w http.ResponseWriter, r *http.Request) {
 		respondJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
 		return
 	}
+	// S-07：在线曲托管准备旁路触发异步入库下载（不阻塞准备/起播；本地曲目不触发）。
+	if !ref.IsLocal() && h.libraryDownloads != nil {
+		h.libraryDownloads.TriggerPlay(services.PlayDownloadRequest{
+			Title: body.Title, Artist: body.Artist, Album: body.Album, Track: body.Track, Disc: body.Disc,
+			TrackRef: &services.LibraryTrackRef{Source: body.Ref.Source, ID: body.Ref.ID, Extra: body.Ref.Extra},
+		})
+	}
 	respondJSON(w, http.StatusAccepted, map[string]any{
-		"state": op.State, "ref_digest": op.RefDigest,
+		"state": op.State, "ref_digest": op.RefDigest, "kind": ref.Kind,
 	})
 }
 

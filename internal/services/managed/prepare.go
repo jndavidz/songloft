@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -66,6 +68,18 @@ type PrepareOp struct {
 	ValidationReason string
 }
 
+// LocalTrackInfo 是 managed prepare local 分支所需的本地曲目事实（app 装配期从 SongService 注入）。
+type LocalTrackInfo struct {
+	SongID    int64
+	FilePath  string
+	MusicRoot string // 可选：music_path，用于路径穿越校验
+	Tier      string // mp3 / staging（lossless 不参与语音本地优先，拒绝）
+	State     string // organized / unorganized
+	Title     string
+	Artist    string
+	Album     string
+}
+
 // PrepareDeps 注入准备链的外部能力；全部可 fake。
 type PrepareDeps struct {
 	Resolver ResolveAPI
@@ -73,6 +87,8 @@ type PrepareDeps struct {
 	Downloader func(ctx context.Context, result *ResolveResult, destDir string) (string, int64, error)
 	// Transcoder 把规范化输入转成 MP3（AAC 只经此路径，绝不直投）。
 	Transcoder func(ctx context.Context, inputPath, destDir string) (string, error)
+	// LocalTrack 按 song_id 查询本地曲目事实（local 分支使用；nil 时 local prepare 失败关闭）。
+	LocalTrack func(ctx context.Context, songID int64) (*LocalTrackInfo, error)
 	// WorkDir 是表示隔离根：managed/<digest>/{source,intermediate,final}。
 	WorkDir string
 }
@@ -208,6 +224,10 @@ func (m *Manager) StartPrepare(issuer string, key OpKey, ref *Ref) (*PrepareOp, 
 // 全程绑定 op 自身 ctx：取消/换代让真实 worker 退出；结果投送前重验代次，
 // 换代的完成一律丢弃。
 func (m *Manager) run(op *PrepareOp, ref *Ref) {
+	if ref.IsLocal() {
+		m.runLocal(op, ref)
+		return
+	}
 	defer func() {
 		op.cancel()
 		m.mu.Lock()
@@ -312,6 +332,148 @@ func (m *Manager) run(op *PrepareOp, ref *Ref) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.startFinish(op, StateReady, "")
+}
+
+// runLocal 是本地曲目的准备链：跳过 kwqq resolve 与下载，校验本地 mp3 合规后
+// 复制为固定表示 final.mp3（不转码、不修改源文件），票据/代次/撤票复用同一状态机。
+func (m *Manager) runLocal(op *PrepareOp, ref *Ref) {
+	defer func() {
+		op.cancel()
+		m.mu.Lock()
+		curKey := op.Key.Session + "|" + op.Key.Entry
+		if m.current[curKey] == opID(op.Issuer, op.Key) {
+			delete(m.current, curKey)
+		}
+		m.mu.Unlock()
+	}()
+
+	songID, err := strconv.ParseInt(ref.ID, 10, 64)
+	if err != nil || songID <= 0 {
+		m.fail(op, fmt.Errorf("managed local prepare: invalid song_id %q", ref.ID))
+		return
+	}
+	if m.deps.LocalTrack == nil {
+		m.fail(op, errors.New("managed local prepare: local track lookup not configured"))
+		return
+	}
+	info, err := m.deps.LocalTrack(op.ctx, songID)
+	if err != nil || info == nil {
+		if err == nil {
+			err = errors.New("local track not found")
+		}
+		m.fail(op, err)
+		return
+	}
+	m.mu.Lock()
+	op.ResolvedSource = "local:" + info.Tier
+	op.FallbackReason = "local-direct"
+	m.mu.Unlock()
+	if err := validateLocalTrack(info); err != nil {
+		m.fail(op, err)
+		return
+	}
+	if op.ctx.Err() != nil {
+		return
+	}
+
+	rep, verr := verifyLocalMP3(info.FilePath)
+	if rep != nil {
+		m.mu.Lock()
+		op.DurationSec = rep.DurationEstSec
+		op.ValidationLevel = rep.ValidationLevel
+		op.ValidationReason = rep.ValidationReason
+		m.mu.Unlock()
+	}
+	if verr != nil {
+		m.fail(op, verr)
+		return
+	}
+	if op.ctx.Err() != nil || rep == nil {
+		if rep == nil && verr == nil {
+			m.fail(op, errors.New("managed local prepare: verify produced no report"))
+		}
+		return
+	}
+
+	opDir := filepath.Join(m.deps.WorkDir, op.RefDigest)
+	if err := os.MkdirAll(opDir, 0o755); err != nil {
+		m.fail(op, fmt.Errorf("managed local prepare: create representation dir: %w", err))
+		return
+	}
+	finalName := filepath.Join(opDir, "final.mp3")
+	if err := copyFile(info.FilePath, finalName); err != nil {
+		m.fail(op, fmt.Errorf("managed local prepare: copy representation: %w", err))
+		return
+	}
+	if op.ctx.Err() != nil {
+		_ = os.Remove(finalName)
+		return
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.startFinish(op, StateReady, "")
+}
+
+func verifyLocalMP3(path string) (rep *VerifyReport, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("verify panic (contained): %v", r)
+		}
+	}()
+	return VerifyMP3(path, VerifyExpectation{MinDurationSec: 1, MaxBitrateKbps: 320})
+}
+
+func validateLocalTrack(info *LocalTrackInfo) error {
+	if info == nil || strings.TrimSpace(info.FilePath) == "" {
+		return errors.New("managed local prepare: empty local file path")
+	}
+	tier := strings.ToLower(strings.TrimSpace(info.Tier))
+	if tier == "lossless" || strings.Contains(tier, "quarantine") {
+		return fmt.Errorf("managed local prepare: tier %q not eligible for local playback", info.Tier)
+	}
+	if state := strings.ToLower(strings.TrimSpace(info.State)); state != "" && state != "organized" && state != "unorganized" {
+		return fmt.Errorf("managed local prepare: state %q not eligible", info.State)
+	}
+	lower := strings.ToLower(info.FilePath)
+	for _, segment := range strings.Split(filepath.ToSlash(lower), "/") {
+		if segment == "quarantine" {
+			return errors.New("managed local prepare: quarantined file rejected")
+		}
+		if strings.HasPrefix(segment, ".") && segment != "." && segment != ".." {
+			return errors.New("managed local prepare: hidden/temp file rejected")
+		}
+	}
+	base := strings.ToLower(filepath.Base(lower))
+	for _, suffix := range []string{".tmp", ".temp", ".part", ".partial", ".crdownload", ".download", "~", ".ncm", ".kgm", ".kge", ".mflac", ".mgg", ".qmc0", ".qmcflac"} {
+		if strings.HasSuffix(base, suffix) {
+			return errors.New("managed local prepare: temp/encrypted file rejected")
+		}
+	}
+	if !strings.EqualFold(filepath.Ext(lower), ".mp3") {
+		return fmt.Errorf("managed local prepare: local track must be mp3, got %q", filepath.Ext(info.FilePath))
+	}
+	if info.MusicRoot != "" {
+		root := filepath.Clean(info.MusicRoot)
+		rel, err := filepath.Rel(root, filepath.Clean(info.FilePath))
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			return errors.New("managed local prepare: file outside music root")
+		}
+	}
+	st, err := os.Stat(info.FilePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return errors.New("managed local prepare: local file missing")
+		}
+		return fmt.Errorf("managed local prepare: stat local file: %w", err)
+	}
+	if !st.Mode().IsRegular() {
+		return errors.New("managed local prepare: local path is not a regular file")
+	}
+	if st.Size() <= 0 {
+		return errors.New("managed local prepare: local file is empty/incomplete")
+	}
+	return nil
 }
 
 func (m *Manager) fail(op *PrepareOp, err error) {

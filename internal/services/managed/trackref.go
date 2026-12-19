@@ -49,6 +49,24 @@ var requiredExtra = map[string][]string{
 	"bilibili": {"cid", "page"},
 }
 
+// MakeLocalRef 构造本地曲目的 TrackRef（kind=local + song_id）。
+// 本地身份只携带 song_id，不依赖在线 provider/source；digest 与 remote 命名空间隔离。
+func MakeLocalRef(songID int64) (*Ref, error) {
+	if songID <= 0 {
+		return nil, refErr("local track_ref requires positive song_id")
+	}
+	return &Ref{
+		Kind:     "local",
+		Provider: "local",
+		Source:   "local",
+		ID:       strconv.FormatInt(songID, 10),
+		Extra:    map[string]any{},
+	}, nil
+}
+
+// IsLocal 报告 ref 是否为本地曲目身份。
+func (r *Ref) IsLocal() bool { return r != nil && r.Kind == "local" }
+
 // MakeRef 构造并校验 TrackRef。sources 非空时同时校验 source 注册身份。
 // extra 中的值按契约类型化：bilibili page 保持 int（canonical 里是 JSON number），
 // cid 规范化为正数字字符串。

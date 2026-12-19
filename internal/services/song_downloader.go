@@ -14,7 +14,10 @@ import (
 
 	"songloft/internal/fileutil"
 	"songloft/internal/httputil"
+	"songloft/internal/library"
 	"songloft/internal/models"
+
+	"github.com/hanxi/tag"
 )
 
 // AutoDownloadRule 自动下载时应用的格式转换规则（由插件通过 bridge API 注册）。
@@ -67,6 +70,7 @@ type SongDownloader struct {
 
 	autoDownloadMu     sync.RWMutex
 	autoDownloadConfig *AutoDownloadConfig
+	notifier           DownloadCompletionNotifier // 下载完成触发统一整理器（可选）
 }
 
 // NewSongDownloader 创建下载服务
@@ -89,15 +93,15 @@ func NewSongDownloader(
 	}
 }
 
-// Download 下载远程歌曲到本地。
+// Download 下载远程歌曲到统一暂存区（staging/songloft）。
 //
 // 流程：
 //  1. 获取歌曲信息并验证为 remote 类型
-//  2. 确定目标目录（opts.TargetDir 或 music_path）
+//  2. 确定目标目录（默认 <music_path>/staging/songloft）
 //  3. 获取音频文件（缓存命中则 copy，否则同步下载）
 //  4. 按路径模板生成目标路径并移入
-//  5. 可选嵌入元数据
-//  6. 更新 DB：type=local, file_path=目标路径
+//  5. 写入基础标签（title/artist/album）与确定性 sidecar；可选嵌入完整元数据
+//  6. 通知统一整理器（S-03）；不改判为 local、不写库根
 func (d *SongDownloader) Download(ctx context.Context, songID int64, opts SongDownloadOptions) (*SongDownloadResult, error) {
 	// 标记下载进行中，让后台元数据探测让路（issue #265：探测与下载撞车打满 CPU）。
 	d.activity.Begin()
@@ -205,19 +209,27 @@ func (d *SongDownloader) Download(ctx context.Context, songID int64, opts SongDo
 
 		status := WriteCacheSongTags(destPath, song, d.downloadClient)
 		slog.Debug("download: metadata embed", "songId", songID, "status", status)
+		if status != FileWriteWritten {
+			writeBasicDownloadTags(destPath, song, songID)
+		}
+	} else {
+		writeBasicDownloadTags(destPath, song, songID)
 	}
-
-	// 写库与转码使用各自的独立预算：转码超时后原格式文件已经写出，若复用同一个
-	// 已到期的 context，Update 会失败并留下「文件在音乐库、曲库仍是 remote」的
-	// 不一致状态。写库失败时删除本次写出的文件，保证文件与记录原子一致。
-	persistCtx := ctx
-	if opts.AutoDownload {
-		var cancel context.CancelFunc
-		persistCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), autoDownloadPersistTimeout)
-		defer cancel()
+	// S-06：下载只写 staging/songloft，写入确定性 sidecar 元数据供整理器补标签；
+	// 不再把原曲目改判为 local——本地曲目记录只在人工 promote 时产生。
+	if err := library.WriteSourceMetadata(destPath, library.SourceMetadata{
+		Title:    song.Title,
+		Artist:   song.Artist,
+		Album:    song.Album,
+		Track:    song.Track,
+		Disc:     song.Disc,
+		Platform: songPlatform(song),
+		Source:   "songloft",
+	}); err != nil {
+		slog.Warn("download: write source metadata failed", "songId", songID, "error", err)
 	}
-	if err := d.commitDownload(persistCtx, song, destPath); err != nil {
-		return nil, err
+	if d.notifier != nil {
+		d.notifier.NotifyDownloadComplete(destPath)
 	}
 
 	return &SongDownloadResult{
@@ -226,52 +238,47 @@ func (d *SongDownloader) Download(ctx context.Context, songID int64, opts SongDo
 	}, nil
 }
 
-// commitDownload 把下载结果写回曲库（type=local + 目标路径）。
-// 写库失败时删除本次写出的文件，避免文件已落盘但曲库仍是 remote。
-func (d *SongDownloader) commitDownload(ctx context.Context, song *models.Song, destPath string) error {
-	song.Type = models.TypeLocal
-	song.FilePath = destPath
-	song.URL = ""
-	song.SourceData = ""
-	song.CachePath = ""
-	song.BypassCache = false
-	if err := d.songService.Update(ctx, song); err != nil {
-		if rmErr := os.Remove(destPath); rmErr != nil && !os.IsNotExist(rmErr) {
-			slog.Warn("download: remove file after db update failed",
-				"songId", song.ID, "path", destPath, "error", rmErr)
-		}
-		return fmt.Errorf("update song: %w", err)
+// writeBasicDownloadTags 下载完成后无条件写入基础标签 title/artist/album（以及可用的 track/disc）。
+func writeBasicDownloadTags(destPath string, song *models.Song, songID int64) {
+	opts := tag.WriteOptions{
+		Incremental: true,
+		Title:       song.Title,
+		Artist:      song.Artist,
+		Album:       song.Album,
+		Track:       song.Track,
+		Disc:        song.Disc,
 	}
-	return nil
+	if err := tag.WriteTag(destPath, opts); err != nil {
+		slog.Warn("download: write basic tags failed", "songId", songID, "path", destPath, "error", err)
+	}
 }
 
-// resolveTargetDir 解析目标目录并验证安全性。
+// resolveTargetDir 解析下载目标目录：默认（或受限自定义）只允许 <music_path>/staging/songloft，
+// 下载不再直接写库根。
 func (d *SongDownloader) resolveTargetDir(targetDir string) (string, error) {
 	musicPath := ""
 	if d.getMusicPath != nil {
 		musicPath = d.getMusicPath()
 	}
-
-	if targetDir == "" {
-		if musicPath == "" {
-			return "", errors.New("music_path not configured and no target_dir specified")
-		}
-		return musicPath, nil
+	if strings.TrimSpace(musicPath) == "" {
+		return "", errors.New("music_path not configured")
 	}
-
+	absMusicPath, err := filepath.Abs(musicPath)
+	if err != nil {
+		return "", fmt.Errorf("invalid music path: %w", err)
+	}
+	stagingRoot := filepath.Join(absMusicPath, library.DirStaging, "songloft")
+	if strings.TrimSpace(targetDir) == "" {
+		return stagingRoot, nil
+	}
 	absTarget, err := filepath.Abs(targetDir)
 	if err != nil {
 		return "", fmt.Errorf("invalid target dir: %w", err)
 	}
-
-	if musicPath != "" {
-		absMusicPath, _ := filepath.Abs(musicPath)
-		if !strings.HasPrefix(absTarget+string(filepath.Separator), absMusicPath+string(filepath.Separator)) &&
-			absTarget != absMusicPath {
-			return "", fmt.Errorf("target_dir must be under music_path (%s)", absMusicPath)
-		}
+	rel, err := filepath.Rel(stagingRoot, absTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return "", fmt.Errorf("target_dir must be under staging/songloft (%s)", stagingRoot)
 	}
-
 	return absTarget, nil
 }
 
@@ -288,10 +295,6 @@ const downloadAcquireTimeout = 30 * time.Minute
 // 缓存完成回调只给 60s，大文件转码与转码排队经常超出；使用脱离回调期限的预算，
 // 让转码超时后仍能为原格式回退和写库保留时间。
 var autoDownloadTranscodeTimeout = 15 * time.Minute
-
-// autoDownloadPersistTimeout 自动下载写库的独立预算，和转码预算分离，
-// 避免转码超时后文件已写出、写库却因 context 到期而失败。
-const autoDownloadPersistTimeout = 30 * time.Second
 
 // acquireAudio 获取音频文件路径（缓存命中或同步下载）。
 func (d *SongDownloader) acquireAudio(ctx context.Context, song *models.Song) (string, error) {
@@ -312,6 +315,11 @@ func (d *SongDownloader) acquireAudio(ctx context.Context, song *models.Song) (s
 		return path, nil
 	}
 	return d.cacheService.Get(ctx, song)
+}
+
+// SetDownloadCompletionNotifier 注入下载完成通知器（S-03/S-06 统一整理入口）。
+func (d *SongDownloader) SetDownloadCompletionNotifier(n DownloadCompletionNotifier) {
+	d.notifier = n
 }
 
 // SetAutoDownloadConfig 设置自动下载配置（由插件通过 bridge API 调用）。

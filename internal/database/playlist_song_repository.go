@@ -125,6 +125,7 @@ func (r *PlaylistSongRepository) GetSongsFiltered(ctx context.Context, playlistI
 		"s.file_modified_at", "s.is_video",
 		"s.cue_start_seconds", "s.cue_end_seconds",
 		"s.rating", "s.radio_mode", "s.radio_detected_mode", "s.bypass_cache", "s.media_revision",
+		"s.library_tier", "s.library_state",
 		"ps.added_at",
 	).From("songs s").
 		InnerJoin("playlist_songs ps ON s.id = ps.song_id").

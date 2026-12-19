@@ -43,11 +43,13 @@ type SongFilter struct {
 	// ExcludePlaylistLabels 排除属于「带这些 label 的歌单」的歌曲。
 	// 典型用途：排除隐藏歌单（label=hidden）里的歌，让主歌曲列表不显示它们。
 	ExcludePlaylistLabels []string
-	Limit                 int
-	Offset                int
-	Cursor                *SongCursor
-	OrderBy               string
-	Order                 string
+	// IncludeUnorganized 为 true 时包含 staging 未整理曲目（默认 App 视图隐藏它们）。
+	IncludeUnorganized bool
+	Limit              int
+	Offset             int
+	Cursor             *SongCursor
+	OrderBy            string
+	Order              string
 }
 
 // SongCursor marks a position in the library's added_at order. ID 0 starts at the first page.

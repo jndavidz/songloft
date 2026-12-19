@@ -56,6 +56,7 @@ type VerifyReport struct {
 	DurationEstSec    float64 `json:"duration_est_sec"`
 	ProbeCodec        string  `json:"probe_codec,omitempty"`
 	ProbeDurationSec  float64 `json:"probe_duration_sec,omitempty"`
+	MinFrameKbps      int     `json:"min_frame_kbps"`
 	MaxFrameKbps      int     `json:"max_frame_kbps"`
 	AvgKbps           int     `json:"avg_kbps"`
 	TrailingJunkBytes int     `json:"trailing_junk_bytes"`
@@ -194,6 +195,9 @@ func verifyMP3(path string, exp VerifyExpectation) (*VerifyReport, error) {
 		totalSamples += int64(spf)
 		if kbps > rep.MaxFrameKbps {
 			rep.MaxFrameKbps = kbps
+		}
+		if rep.MinFrameKbps == 0 || kbps < rep.MinFrameKbps {
+			rep.MinFrameKbps = kbps
 		}
 		lastFrameLen = frameLen
 		lastFrameStart = scan

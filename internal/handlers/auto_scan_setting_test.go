@@ -25,8 +25,8 @@ func TestAutoScanSetting_GetDefault(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if resp.Enabled != false {
-		t.Errorf("default enabled: got %v want false", resp.Enabled)
+	if !resp.Enabled {
+		t.Errorf("default enabled should read scan_config.auto_scan=true, got %v", resp.Enabled)
 	}
 	if resp.IntervalSeconds != 3600 {
 		t.Errorf("default interval: got %d want 3600", resp.IntervalSeconds)

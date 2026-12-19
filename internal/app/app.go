@@ -64,9 +64,11 @@ type App struct {
 	sourceMetrics       *source.SourceMetrics
 	sourceOrchestrator  *source.SourceOrchestrator
 	metadataRefresher   *services.MetadataRefresher
-	downloadActivity    *services.DownloadActivity // 下载活动闸门，导入探测据此让路（issue #265）
-	playActivity        *playactivity.Registry     // 跨 song/会话 cancel 的全局表，处理快速切歌时旧请求的让位（issue #79）
-	managedHandler      *handlers.ManagedHandler   // 托管播放入口（S-03…S-09）：BFF/准备/票据媒体/事件/ingest
+	downloadActivity    *services.DownloadActivity       // 下载活动闸门，导入探测据此让路（issue #265）
+	playActivity        *playactivity.Registry           // 跨 song/会话 cancel 的全局表，处理快速切歌时旧请求的让位（issue #79）
+	managedHandler      *handlers.ManagedHandler         // 托管播放入口（S-03…S-09）：BFF/准备/票据媒体/事件/ingest
+	libraryService      *services.LibraryService         // 统一音乐库：整理器事件/巡检/待入库/promote/本地检索
+	libraryDownloads    *services.LibraryDownloadService // 点播触发异步入库下载（S-07）
 	webDist             embed.FS
 	tracelyClient       *tracely.Client
 	logLevelVar         *slog.LevelVar        // 全局 slog 等级动态切换；由 /settings/log-level 即时 Set
@@ -113,6 +115,9 @@ func (a *App) Close() error {
 	}
 	if a.autoScanner != nil {
 		a.autoScanner.Stop()
+	}
+	if a.libraryService != nil {
+		a.libraryService.Stop()
 	}
 	if a.cacheService != nil {
 		a.cacheService.Shutdown()
@@ -199,8 +204,6 @@ func (a *App) Init() error {
 	configRepo := db.ConfigRepository()
 	a.configService = services.NewConfigService(configRepo)
 
-	// 托管播放组件（S-03…S-09）——必须在 configService 就绪后装配
-	a.setupManaged()
 	// 应用持久化的日志等级（缺失时保持默认 LevelInfo）
 	if levelStr := a.configService.GetString("log_level", "info"); levelStr != "" {
 		if lvl, ok := handlers.ParseLogLevel(levelStr); ok {
@@ -315,6 +318,29 @@ func (a *App) Init() error {
 	a.playlistService = services.NewPlaylistService(db.PlaylistRepository(), db.PlaylistSongRepository(), db.SongRepository(), a.metadataExtractor)
 	a.playlistService.SetTransactor(db)
 	a.songService = services.NewSongService(db.SongRepository(), db, a.metadataExtractor, a.scanner, a.configService, db.PlaylistRepository())
+	// 统一音乐库（unified-music-library）：整理器事件/巡检/待入库/promote/本地检索 + 点播触发下载。
+	a.libraryService = services.NewLibraryService(a.songService.MusicPath, a.songService, a.configService)
+	var libraryOrganizerCfg struct {
+		PatrolIntervalSeconds int `json:"patrol_interval_seconds"`
+	}
+	if err := a.configService.GetJSON("library_organizer", &libraryOrganizerCfg); err == nil && libraryOrganizerCfg.PatrolIntervalSeconds > 0 {
+		a.libraryService.SetPatrolPeriod(time.Duration(libraryOrganizerCfg.PatrolIntervalSeconds) * time.Second)
+	}
+	kwqqBaseURL := a.configService.GetString("kwqq_v2_base_url", "http://10.10.10.2:3003")
+	kwqqServiceToken := firstNonEmpty(a.configService.GetString("kwqq_service_token", ""), os.Getenv("KWQQ_SERVICE_TOKEN"))
+	kwqqAPIKey := firstNonEmpty(a.configService.GetString("kwqq_api_key", ""), os.Getenv("KWQQ_API_KEY"), kwqqServiceToken)
+	librarySelector := &services.KwqqLibrarySelector{BaseURL: kwqqBaseURL, APIKey: kwqqAPIKey}
+	a.libraryDownloads = services.NewLibraryDownloadService(a.songService.MusicPath, librarySelector, a.libraryService)
+	a.libraryDownloads.SetExistingChecker(a.libraryService.FindExistingTrack)
+	a.libraryDownloads.SetMetadataLookup(func(ctx context.Context, source, id string) (*services.LibraryMetadata, error) {
+		song, err := db.SongRepository().FindSongBySourceRef(ctx, source, id)
+		if err != nil {
+			return nil, err
+		}
+		return &services.LibraryMetadata{Title: song.Title, Artist: song.Artist, Album: song.Album, Track: song.Track, Disc: song.Disc}, nil
+	})
+	// 托管播放组件（S-03…S-09）依赖 songService 与统一音乐库服务，在此装配。
+	a.setupManaged()
 	a.backupService = services.NewBackupService(db)
 	a.backupService.SetMusicPathProvider(a.songService.MusicPath)
 	a.playHistoryService = services.NewPlayHistoryService(db)
@@ -419,6 +445,7 @@ func (a *App) Init() error {
 	a.downloadActivity = &services.DownloadActivity{}
 	songDownloader := services.NewSongDownloader(a.songService, a.cacheService, a.configService, a.songService.MusicPath, a.lyricFetcher, a.downloadActivity)
 	a.jsPluginManager.SetSongDownloader(songDownloader)
+	songDownloader.SetDownloadCompletionNotifier(a.libraryService)
 	a.jsPluginManager.SetServices(a.songService, a.playlistService, a.songTagService)
 	a.jsPluginManager.SetConfigService(a.configService)
 	a.jsPluginManager.SetCacheService(a.cacheService)
@@ -552,6 +579,9 @@ func (a *App) Init() error {
 	slog.Info("服务器平台已写入配置", "platform", serverPlatform)
 
 	a.setupRouter()
+
+	// 启动统一音乐库整理器低频巡检（拣起漏事件的已完成下载文件）。
+	a.libraryService.StartPatrol(context.Background())
 
 	// 启动自动扫描调度（从持久化配置恢复）
 	a.autoScanner = services.NewAutoScanner(a.songService, a.configService)

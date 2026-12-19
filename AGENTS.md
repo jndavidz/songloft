@@ -236,6 +236,7 @@ cd clients/player && flutter run -d chrome --dart-define=DEPLOY_MODE=embedded
 |---|---|---|
 | `docs/agents/README.md` | L2 索引 | 自研文档总索引 |
 | `docs/managed-playback.md` | L1 权威 | 托管播放服务契约（本仓责任区：当前项准备 / 票据化媒体服务 / 听音事件 / BFF 交接状态机 / ingest；**LX06 队列与命令仲裁归 bridge，本仓不建第二队列**）。跨项目主 spec = `repos: open-xiaoai/.scratch/music-voice-managed-playback/spec.md` |
+| `docs/unified-music-library.md` | L1 权威 | 统一音乐库 Songloft 侧契约：索引边界与 staging 检索态、整理器/CLI/触发、待入库/promote、本地检索契约、managed prepare local、下载模板与落点、点播触发下载；跨项目主 spec = `repos: open-xiaoai/.scratch/unified-music-library/spec.md` |
 | `docs/plan/songloft-deployment-and-integration-20261028.md` | L3 计划 | NAS 部署现状与生态集成调查（与 musicdl / open-xiaoai 的交互与缺口） |
 | `docs/plan/dlna-lyrics-follow.md` | 墓碑 | 已迁至 `repos: open-xiaoai/docs/plan/pending-followups/`（SL-001），**勿据其判断现状** |
 | `docs/adr/` | L1 权威 | `0001-upstream-doc-fork-divergence.md`（上游文档 fork 分歧登记；每次上游同步后重跑其差异表） |

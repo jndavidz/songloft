@@ -534,10 +534,10 @@ func TestCleanInvalidSongsWithExcludedDirs(t *testing.T) {
 	tmpDir := t.TempDir()
 
 	existingFiles := []string{
-		"normal/song1.mp3",
-		"excluded_path/song2.mp3",
-		"deep/@eaDir/song3.mp3",
-		"good/song4.mp3",
+		"mp3/normal/song1.mp3",
+		"mp3/excluded_path/song2.mp3",
+		"mp3/deep/@eaDir/song3.mp3",
+		"mp3/good/song4.mp3",
 	}
 	for _, f := range existingFiles {
 		fullPath := filepath.Join(tmpDir, f)
@@ -553,17 +553,17 @@ func TestCleanInvalidSongsWithExcludedDirs(t *testing.T) {
 	scanner := NewScanner(&ScanConfig{
 		MusicPath:    tmpDir,
 		ExcludeDirs:  []string{"@eaDir"},
-		ExcludePaths: []string{filepath.Join(tmpDir, "excluded_path")},
+		ExcludePaths: []string{filepath.Join(tmpDir, "mp3", "excluded_path")},
 	})
 
 	service := NewSongService(repo, nil, nil, scanner, nil, nil)
 
 	seed := []*models.Song{
-		{Type: models.TypeLocal, Title: "正常歌曲", FilePath: filepath.Join(tmpDir, "normal/song1.mp3")},
-		{Type: models.TypeLocal, Title: "排除路径中的歌曲", FilePath: filepath.Join(tmpDir, "excluded_path/song2.mp3")},
-		{Type: models.TypeLocal, Title: "排除名称中的歌曲", FilePath: filepath.Join(tmpDir, "deep/@eaDir/song3.mp3")},
+		{Type: models.TypeLocal, Title: "正常歌曲", FilePath: filepath.Join(tmpDir, "mp3/normal/song1.mp3")},
+		{Type: models.TypeLocal, Title: "排除路径中的歌曲", FilePath: filepath.Join(tmpDir, "mp3/excluded_path/song2.mp3")},
+		{Type: models.TypeLocal, Title: "排除名称中的歌曲", FilePath: filepath.Join(tmpDir, "mp3/deep/@eaDir/song3.mp3")},
 		{Type: models.TypeLocal, Title: "不存在的歌曲", FilePath: filepath.Join(tmpDir, "nonexistent/song5.mp3")},
-		{Type: models.TypeLocal, Title: "正常歌曲2", FilePath: filepath.Join(tmpDir, "good/song4.mp3")},
+		{Type: models.TypeLocal, Title: "正常歌曲2", FilePath: filepath.Join(tmpDir, "mp3/good/song4.mp3")},
 	}
 	for _, s := range seed {
 		if err := repo.Create(ctx, s); err != nil {

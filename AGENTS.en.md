@@ -236,6 +236,7 @@ Almost everything under `docs/` is **upstream** (including the bilingual `docs/e
 |---|---|---|
 | `docs/agents/README.md` | L2 index | Fork-side doc index |
 | `docs/managed-playback.md` | L1 authority | Managed-playback service contract (this repo owns: current-item preparation, fixed representation and ticketed media service, listening events, BFF handoff state machine, ingest; **LX06 queue and command arbitration belong to bridge — no second queue here**). Cross-project master spec = `repos: open-xiaoai/.scratch/music-voice-managed-playback/spec.md` |
+| `docs/unified-music-library.md` | L1 authority | Unified music library contract (Songloft side): index boundaries and staging retrieval state, organizer/CLI/triggers, pending promotion, local-search contract, local managed prepare, download template/landing, play-triggered download; cross-project master spec = `repos: open-xiaoai/.scratch/unified-music-library/spec.md` |
 | `docs/plan/songloft-deployment-and-integration-20261028.md` | L3 plan | NAS deployment status and ecosystem integration survey (interaction and gaps with musicdl / open-xiaoai) |
 | `docs/plan/dlna-lyrics-follow.md` | Tombstone | Moved to `repos: open-xiaoai/docs/plan/pending-followups/` (SL-001); **do not judge current state from it** |
 | `docs/adr/` | L1 authority | `0001-upstream-doc-fork-divergence.md` (upstream-doc fork divergence register; re-run its diff table after every upstream sync) |

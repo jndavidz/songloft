@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -176,17 +177,43 @@ func probeStreamCounts(t *testing.T, ffprobe, file string) map[string]int {
 	return counts
 }
 
-func assertLocalFile(t *testing.T, song *models.Song, wantExt string) {
+// stagedDownloadFile 返回 staging/songloft 下指定扩展名的唯一文件路径。
+func stagedDownloadFile(t *testing.T, env *autoDownloadTestEnv, wantExt string) string {
 	t.Helper()
-	if song.Type != models.TypeLocal {
-		t.Fatalf("song type = %q, want local", song.Type)
+	dir := filepath.Join(env.musicDir, "staging", "songloft")
+	var found []string
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".meta.json") {
+			return nil
+		}
+		if filepath.Ext(path) == wantExt {
+			found = append(found, path)
+		}
+		return nil
+	})
+	if len(found) != 1 {
+		t.Fatalf("staging download files with ext %s = %v, want 1", wantExt, found)
 	}
-	if got := filepath.Ext(song.FilePath); got != wantExt {
-		t.Fatalf("file path = %q (ext %q), want ext %q", song.FilePath, got, wantExt)
+	if _, err := os.Stat(found[0]); err != nil {
+		t.Fatalf("staged file missing: %v", err)
 	}
-	if _, err := os.Stat(song.FilePath); err != nil {
-		t.Fatalf("downloaded file not found: %v", err)
+	return found[0]
+}
+
+// assertStagedDownload 断言 S-06 新语义：下载落 staging/songloft，原曲目保持 remote 不被改判 local。
+func assertStagedDownload(t *testing.T, env *autoDownloadTestEnv, songID int64, wantExt string) string {
+	t.Helper()
+	song := env.reloadSong(t, songID)
+	if song.Type != models.TypeRemote {
+		t.Fatalf("song type = %q, want remote (下载不直接改判 local)", song.Type)
 	}
+	if song.FilePath != "" {
+		t.Fatalf("remote song file_path should remain empty, got %q", song.FilePath)
+	}
+	return stagedDownloadFile(t, env, wantExt)
 }
 
 // TestAutoDownloadUsesBackfilledFormat 覆盖首次回填：
@@ -208,7 +235,7 @@ func TestAutoDownloadUsesBackfilledFormat(t *testing.T) {
 	})
 	env.dl.TryAutoDownload(context.Background(), &stale)
 
-	assertLocalFile(t, env.reloadSong(t, song.ID), ".m4a")
+	assertStagedDownload(t, env, song.ID, ".m4a")
 }
 
 // TestAutoDownloadKeepsOriginalFormatWithoutConvertRules 覆盖旧插件省略 convert_rules：
@@ -227,7 +254,7 @@ func TestAutoDownloadKeepsOriginalFormatWithoutConvertRules(t *testing.T) {
 	})
 	env.dl.TryAutoDownload(context.Background(), &stale)
 
-	assertLocalFile(t, env.reloadSong(t, song.ID), ".mov")
+	assertStagedDownload(t, env, song.ID, ".mov")
 }
 
 // TestAutoDownloadTranscodeTimeoutFallsBackAndPersists 覆盖转码超时：
@@ -266,19 +293,9 @@ func TestAutoDownloadTranscodeTimeoutFallsBackAndPersists(t *testing.T) {
 	if _, err := os.Stat(marker); err != nil {
 		t.Fatalf("transcode was not attempted: %v", err)
 	}
-	got := env.reloadSong(t, song.ID)
-	assertLocalFile(t, got, ".mov")
-
-	// 文件与数据库一致：音乐库里不能残留未被数据库指向的孤儿文件。
-	entries, err := os.ReadDir(env.musicDir)
-	if err != nil {
-		t.Fatalf("read music dir: %v", err)
-	}
-	if len(entries) != 1 {
-		t.Fatalf("music dir has %d entries, want 1 (got %v)", len(entries), entries)
-	}
-	if filepath.Join(env.musicDir, entries[0].Name()) != got.FilePath {
-		t.Fatalf("orphan file %q not referenced by db path %q", entries[0].Name(), got.FilePath)
+	staged := assertStagedDownload(t, env, song.ID, ".mov")
+	if !strings.HasPrefix(staged, filepath.Join(env.musicDir, "staging", "songloft")) {
+		t.Fatalf("staged file not under staging/songloft: %s", staged)
 	}
 }
 
@@ -299,37 +316,17 @@ func TestAutoDownloadVideoMp4ToM4aStripsVideo(t *testing.T) {
 	})
 	env.dl.TryAutoDownload(context.Background(), &stale)
 
+	staged := assertStagedDownload(t, env, song.ID, ".m4a")
 	got := env.reloadSong(t, song.ID)
-	assertLocalFile(t, got, ".m4a")
-
 	if got.IsVideo || got.Format != "m4a" {
 		t.Fatalf("audio-only file stored as format=%q, is_video=%v", got.Format, got.IsVideo)
 	}
-	counts := probeStreamCounts(t, env.ffprobe, got.FilePath)
+	counts := probeStreamCounts(t, env.ffprobe, staged)
 	if counts["video"] != 0 {
 		t.Fatalf("output still has %d video stream(s): %v", counts["video"], counts)
 	}
 	if counts["audio"] == 0 {
 		t.Fatalf("output has no audio stream: %v", counts)
-	}
-}
-
-// TestCommitDownloadRemovesFileOnUpdateFailure 覆盖写库失败时清理本次写出的文件。
-func TestCommitDownloadRemovesFileOnUpdateFailure(t *testing.T) {
-	env := newAutoDownloadTestEnv(t)
-	song := env.createRemoteSong(t, "BV5", "")
-	dest := filepath.Join(env.musicDir, "orphan.m4a")
-	if err := os.WriteFile(dest, []byte("audio"), 0o644); err != nil {
-		t.Fatalf("write dest: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := env.dl.commitDownload(ctx, song, dest); err == nil {
-		t.Fatal("commitDownload() error = nil, want update failure")
-	}
-	if _, err := os.Stat(dest); !os.IsNotExist(err) {
-		t.Fatalf("dest file still exists after update failure: %v", err)
 	}
 }
 
@@ -349,15 +346,16 @@ func TestDownloadAudioOnlyMP4AsM4A(t *testing.T) {
 	if err := env.db.SongRepository().Create(ctx, song); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.dl.Download(ctx, song.ID, SongDownloadOptions{Format: "m4a"}); err != nil {
-		t.Fatal(err)
-	}
-	got := env.reloadSong(t, song.ID)
-	assertLocalFile(t, got, ".m4a")
-	content, err := os.ReadFile(got.FilePath)
+	res, err := env.dl.Download(ctx, song.ID, SongDownloadOptions{Format: "m4a"})
 	if err != nil {
 		t.Fatal(err)
 	}
+	assertStagedDownload(t, env, song.ID, ".m4a")
+	content, err := os.ReadFile(res.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := env.reloadSong(t, song.ID)
 	if !bytes.Equal(raw, content) || got.IsVideo || got.Format != "m4a" {
 		t.Fatal("expected byte-identical M4A and audio metadata")
 	}
@@ -369,14 +367,12 @@ func TestAutoDownloadMatchesCacheBeforeFormatBackfill(t *testing.T) {
 	song := env.createRemoteSong(t, "id", path)
 	env.dl.SetAutoDownloadConfig(&AutoDownloadConfig{Enabled: true, ConvertRules: []AutoDownloadRule{{Sources: []string{"mov"}, Target: "mp3"}}})
 	env.dl.TryAutoDownload(context.Background(), song)
-	got := env.reloadSong(t, song.ID)
-	assertLocalFile(t, got, ".mp3")
+	assertStagedDownload(t, env, song.ID, ".mp3")
 }
 
 func TestConcurrentDownloadFileRollback(t *testing.T) {
 	env := newAutoDownloadTestEnv(t)
 	dst := filepath.Join(env.musicDir, "song.mp3")
-	song := env.createRemoteSong(t, "id", "")
 	type result struct {
 		path string
 		err  error
@@ -403,14 +399,6 @@ func TestConcurrentDownloadFileRollback(t *testing.T) {
 			t.Fatal(r.err)
 		}
 		paths = append(paths, r.path)
-	}
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := env.dl.commitDownload(cancelled, song, paths[0]); err == nil {
-		t.Fatal("expected database update failure")
-	}
-	if _, err := os.Stat(paths[0]); !os.IsNotExist(err) {
-		t.Fatalf("rollback left %q: %v", paths[0], err)
 	}
 	seen := make(map[byte]bool)
 	for _, path := range paths[1:] {

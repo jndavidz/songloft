@@ -68,8 +68,9 @@ type SongHandler struct {
 	configService     *services.ConfigService
 	urlResolver       *services.InternalURLResolver // 把插件相对路径解析为本机绝对 URL + access_token（封面代理用）
 	radioClient       *http.Client
-	downloadActivity  *services.DownloadActivity // 下载活动闸门，导入探测据此让路（issue #265）
-	thumbCache        *services.CoverThumbCache  // 缩略图磁盘缓存（可选，nil 安全）
+	downloadActivity  *services.DownloadActivity       // 下载活动闸门，导入探测据此让路（issue #265）
+	thumbCache        *services.CoverThumbCache        // 缩略图磁盘缓存（可选，nil 安全）
+	libraryDownloads  *services.LibraryDownloadService // 点播触发异步入库下载（S-07，可选）
 }
 
 // NewSongHandler 创建歌曲处理器
@@ -146,6 +147,11 @@ func (h *SongHandler) SetURLResolver(r *services.InternalURLResolver) {
 // SetThumbCache 注入缩略图磁盘缓存。
 func (h *SongHandler) SetThumbCache(tc *services.CoverThumbCache) {
 	h.thumbCache = tc
+}
+
+// SetLibraryDownloadService 注入点播触发异步入库下载服务（S-07）。
+func (h *SongHandler) SetLibraryDownloadService(svc *services.LibraryDownloadService) {
+	h.libraryDownloads = svc
 }
 
 const remoteTitleSourceConfigKey = "remote_title_source"
@@ -1669,6 +1675,38 @@ func (h *SongHandler) UpdateSongLyrics(w http.ResponseWriter, r *http.Request) {
 // @Router /songs/{id}/play.m3u8 [get]
 // @Router /songs/{id}/play.flv [get]
 // @Router /songs/{id}/play.mp3 [get]
+// libraryTrackRefFromSong 从插件 source_data 构造 TrackRef（kwqq：s/i + 身份 extra）。
+func libraryTrackRefFromSong(song *models.Song) *services.LibraryTrackRef {
+	if song == nil || strings.TrimSpace(song.SourceData) == "" {
+		return nil
+	}
+	var sd map[string]any
+	if err := json.Unmarshal([]byte(song.SourceData), &sd); err != nil {
+		return nil
+	}
+	source, _ := sd["s"].(string)
+	id := ""
+	switch v := sd["i"].(type) {
+	case string:
+		id = v
+	case float64:
+		id = strconv.FormatInt(int64(v), 10)
+	}
+	if strings.TrimSpace(source) == "" || strings.TrimSpace(id) == "" {
+		return nil
+	}
+	extra := map[string]any{}
+	for _, key := range []string{"copyrightId", "cid", "page"} {
+		if v, ok := sd[key]; ok && v != nil {
+			extra[key] = v
+		}
+	}
+	if c, ok := sd["c"]; ok && c != nil {
+		extra["copyrightId"] = c
+	}
+	return &services.LibraryTrackRef{Source: strings.TrimSpace(source), ID: strings.TrimSpace(id), Extra: extra}
+}
+
 func (h *SongHandler) GetSongPlay(w http.ResponseWriter, r *http.Request) {
 	idStr := chi.URLParam(r, "id")
 	songID, err := strconv.ParseInt(idStr, 10, 64)
@@ -1708,6 +1746,14 @@ func (h *SongHandler) GetSongPlay(w http.ResponseWriter, r *http.Request) {
 	if song.Type == models.TypeRadio && r.Method == http.MethodGet && !prefetch {
 		slog.Info("radio stream requested", "method", r.Method, "path", r.URL.Path, "song_id", song.ID,
 			"request_id", chi_middleware.GetReqID(ctx))
+	}
+
+	// S-07：在线曲实际点播旁路触发一次异步入库下载（不阻塞起播；失败只记录）。
+	if h.libraryDownloads != nil && song.Type == models.TypeRemote && r.Method == http.MethodGet && !prefetch {
+		h.libraryDownloads.TriggerPlay(services.PlayDownloadRequest{
+			SongID: song.ID, Title: song.Title, Artist: song.Artist, Album: song.Album,
+			Track: song.Track, Disc: song.Disc, TrackRef: libraryTrackRefFromSong(song),
+		})
 	}
 
 	// Only an applicable playback request can cancel work on the previous song.

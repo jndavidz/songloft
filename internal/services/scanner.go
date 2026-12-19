@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"songloft/internal/library"
 )
 
 // ScanConfig 扫描配置
@@ -41,9 +43,15 @@ func (s *Scanner) ValidateRoots(roots []string) ScanValidation {
 	for _, root := range roots {
 		if excluded := s.ExclusionForDir(root); excluded != nil {
 			result.ExcludedDirectories = append(result.ExcludedDirectories, *excluded)
-		} else {
-			result.Paths = append(result.Paths, root)
+			continue
 		}
+		if strings.TrimSpace(s.config.MusicPath) != "" && !s.shouldDescendDir(root) {
+			result.ExcludedDirectories = append(result.ExcludedDirectories, ExcludedDirectory{
+				Path: filepath.Clean(root), RuleType: "layout", Rule: "unified-library-scope",
+			})
+			continue
+		}
+		result.Paths = append(result.Paths, root)
 	}
 	return result
 }
@@ -157,6 +165,15 @@ func (s *Scanner) ScanFilesWithCueInDirs(ctx context.Context, roots []string, on
 			slog.Warn("scan directory does not exist, skipping", "dir", root)
 			continue
 		}
+		if excluded := s.ExclusionForDir(root); excluded != nil {
+			result.ExcludedDirectories = append(result.ExcludedDirectories, *excluded)
+			scanned++
+			continue
+		}
+		if !s.shouldDescendDir(root) {
+			slog.Warn("scan directory outside unified library scope, skipping", "dir", root)
+			continue
+		}
 		if err := s.scanDirWithCue(ctx, root, visited, result, onProgress); err != nil {
 			return result, fmt.Errorf("failed to scan directory %s: %w", root, err)
 		}
@@ -190,6 +207,9 @@ func (s *Scanner) scanDirWithCue(ctx context.Context, dirPath string, visited ma
 		result.ExcludedDirectories = append(result.ExcludedDirectories, *excluded)
 		return nil
 	}
+	if !s.shouldDescendDir(dirPath) {
+		return nil
+	}
 
 	entries, err := os.ReadDir(dirPath)
 	if err != nil {
@@ -215,12 +235,16 @@ func (s *Scanner) scanDirWithCue(ctx context.Context, dirPath string, visited ma
 			}
 		} else {
 			if s.IsAudioFile(entryPath) {
-				result.AudioFiles = append(result.AudioFiles, entryPath)
-				if onProgress != nil && len(result.AudioFiles)%scanProgressInterval == 0 {
-					onProgress(len(result.AudioFiles))
+				if s.IsIndexableFile(entryPath) {
+					result.AudioFiles = append(result.AudioFiles, entryPath)
+					if onProgress != nil && len(result.AudioFiles)%scanProgressInterval == 0 {
+						onProgress(len(result.AudioFiles))
+					}
 				}
 			} else if strings.EqualFold(filepath.Ext(entryPath), ".cue") {
-				result.CueFiles = append(result.CueFiles, entryPath)
+				if s.inOrderedLibraryArea(entryPath) {
+					result.CueFiles = append(result.CueFiles, entryPath)
+				}
 			} else if strings.EqualFold(filepath.Ext(entryPath), ".lrc") {
 				result.LyricDirs[dirPath] = struct{}{}
 			}
@@ -254,6 +278,9 @@ func (s *Scanner) scanDir(ctx context.Context, dirPath string, visited map[strin
 	}
 	visited[realPath] = true
 
+	if !s.shouldDescendDir(dirPath) {
+		return nil
+	}
 	// 检查是否需要排除该目录
 	if s.ShouldExcludeDir(dirPath) {
 		return nil
@@ -288,8 +315,8 @@ func (s *Scanner) scanDir(ctx context.Context, dirPath string, visited map[strin
 				return err
 			}
 		} else {
-			// 如果是音频文件，添加到列表
-			if s.IsAudioFile(entryPath) {
+			// 如果是音频文件且属于统一曲库索引范围，添加到列表
+			if s.IsAudioFile(entryPath) && s.IsIndexableFile(entryPath) {
 				*files = append(*files, entryPath)
 				if onProgress != nil && len(*files)%scanProgressInterval == 0 {
 					onProgress(len(*files))
@@ -361,6 +388,68 @@ func (s *Scanner) IsFileInExcludedArea(filePath string) bool {
 	// 获取文件所在目录
 	dirPath := filepath.Dir(filePath)
 	return s.ShouldExcludeDir(dirPath)
+}
+
+// shouldDescendDir 报告目录是否位于统一曲库允许遍历的布局内：
+// 顶层仅 lossless/、mp3/、staging/；staging 下仅来源子目录与 pending（排除 quarantine）。
+func (s *Scanner) shouldDescendDir(dirPath string) bool {
+	root := filepath.Clean(s.config.MusicPath)
+	rel, err := filepath.Rel(root, filepath.Clean(dirPath))
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	if rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return false
+	}
+	parts := strings.Split(filepath.ToSlash(rel), "/")
+	for _, part := range parts {
+		if part == "" || part == "." || part == ".." || strings.HasPrefix(part, ".") {
+			return false
+		}
+	}
+	switch parts[0] {
+	case library.DirLossless, library.DirMP3:
+		return true
+	case library.DirStaging:
+		if len(parts) == 1 {
+			return true
+		}
+		if parts[1] == library.DirQuarantine {
+			return false
+		}
+		return parts[1] == library.DirPending || library.IsSourceName(parts[1])
+	default:
+		return false
+	}
+}
+
+// inOrderedLibraryArea 报告文件是否位于 lossless/mp3 正式区域（CUE 仅在此区域收集）。
+func (s *Scanner) inOrderedLibraryArea(filePath string) bool {
+	info, ok := library.Classify(s.config.MusicPath, filePath)
+	return ok && (info.Class == library.ClassLossless || info.Class == library.ClassMP3)
+}
+
+// IsIndexablePath 报告路径是否属于统一曲库索引范围（路径结构层，供清理逻辑复用）。
+func (s *Scanner) IsIndexablePath(filePath string) bool {
+	if s == nil {
+		return true
+	}
+	return library.IsIndexablePath(s.config.MusicPath, filePath)
+}
+
+// IsIndexableFile 报告文件是否应进入曲库索引：路径在范围内，且 staging mp3 已完整可解析。
+func (s *Scanner) IsIndexableFile(filePath string) bool {
+	info, ok := library.Classify(s.config.MusicPath, filePath)
+	if !ok || !info.Indexable {
+		return false
+	}
+	if info.Class == library.ClassStaging || info.Class == library.ClassPending {
+		return library.IsCompleteMP3(filePath)
+	}
+	return true
 }
 
 // GetMusicPath 获取音乐目录路径

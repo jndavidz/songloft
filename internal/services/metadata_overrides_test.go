@@ -50,7 +50,7 @@ func TestMetadataOverridesSurviveRestartAndScopedRescan(t *testing.T) {
 	ctx := context.Background()
 	base := t.TempDir()
 	music := filepath.Join(base, "music")
-	paths := []string{filepath.Join(music, "one", "song.wav"), filepath.Join(music, "two", "song.wav")}
+	paths := []string{filepath.Join(music, "lossless", "one", "song.wav"), filepath.Join(music, "lossless", "two", "song.wav")}
 	for _, path := range paths {
 		writeOverrideFixture(t, path, "On disk")
 	}

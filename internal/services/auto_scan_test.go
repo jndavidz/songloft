@@ -12,9 +12,10 @@ func TestAutoScanner_GetConfig_Default(t *testing.T) {
 	configService := NewConfigService(mdb.ConfigRepository())
 	as := NewAutoScanner(nil, configService)
 
+	// 默认迁移的 scan_config 含 auto_scan=true/scan_interval=3600（修复前代码读错键导致从未启动）。
 	cfg := as.GetConfig()
-	if cfg.Enabled {
-		t.Error("default enabled should be false")
+	if !cfg.Enabled {
+		t.Error("default scan_config.auto_scan=true should enable auto scan")
 	}
 	if cfg.IntervalSeconds != 3600 {
 		t.Errorf("default interval: got %d want 3600", cfg.IntervalSeconds)

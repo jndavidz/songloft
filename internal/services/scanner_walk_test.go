@@ -33,9 +33,12 @@ func TestScanFilesWithCue_FollowsSymlinkedDir(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
 
-	writeAudio(t, filepath.Join(root, "local", "a.mp3"))
+	writeAudio(t, filepath.Join(root, "mp3", "local", "a.mp3"))
 	writeAudio(t, filepath.Join(outside, "b.mp3"))
-	if err := os.Symlink(outside, filepath.Join(root, "linked")); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "mp3"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "mp3", "linked")); err != nil {
 		t.Skipf("当前环境不支持创建软链接: %v", err)
 	}
 
@@ -54,7 +57,10 @@ func TestScanFilesWithCue_FollowsSymlinkedFile(t *testing.T) {
 
 	target := filepath.Join(outside, "real.mp3")
 	writeAudio(t, target)
-	if err := os.Symlink(target, filepath.Join(root, "link.mp3")); err != nil {
+	if err := os.MkdirAll(filepath.Join(root, "mp3"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(root, "mp3", "link.mp3")); err != nil {
 		t.Skipf("当前环境不支持创建软链接: %v", err)
 	}
 
@@ -70,8 +76,8 @@ func TestScanFilesWithCue_FollowsSymlinkedFile(t *testing.T) {
 func TestScanFilesWithCue_SkipsBrokenSymlink(t *testing.T) {
 	root := t.TempDir()
 
-	writeAudio(t, filepath.Join(root, "good.mp3"))
-	if err := os.Symlink(filepath.Join(root, "gone.mp3"), filepath.Join(root, "dangling.mp3")); err != nil {
+	writeAudio(t, filepath.Join(root, "mp3", "good.mp3"))
+	if err := os.Symlink(filepath.Join(root, "mp3", "gone.mp3"), filepath.Join(root, "mp3", "dangling.mp3")); err != nil {
 		t.Skipf("当前环境不支持创建软链接: %v", err)
 	}
 
