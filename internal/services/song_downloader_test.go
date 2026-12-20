@@ -14,8 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hanxi/tag"
+
 	"songloft/internal/database"
 	"songloft/internal/database/testutil"
+	"songloft/internal/library"
 	"songloft/internal/models"
 )
 
@@ -317,9 +320,12 @@ func TestAutoDownloadVideoMp4ToM4aStripsVideo(t *testing.T) {
 	env.dl.TryAutoDownload(context.Background(), &stale)
 
 	staged := assertStagedDownload(t, env, song.ID, ".m4a")
+	// S-06：下载只写 staging + sidecar，不再把曲目改判 local 或回填 format/is_video。
+	// 原曲目的 format/is_video 保持下载前探测值，是否纯音频由落盘文件本身判定。
 	got := env.reloadSong(t, song.ID)
-	if got.IsVideo || got.Format != "m4a" {
-		t.Fatalf("audio-only file stored as format=%q, is_video=%v", got.Format, got.IsVideo)
+	if got.Type != models.TypeRemote || got.Format != "mp4" || !got.IsVideo {
+		t.Fatalf("download mutated song metadata: type=%s format=%q is_video=%v",
+			got.Type, got.Format, got.IsVideo)
 	}
 	counts := probeStreamCounts(t, env.ffprobe, staged)
 	if counts["video"] != 0 {
@@ -350,14 +356,35 @@ func TestDownloadAudioOnlyMP4AsM4A(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertStagedDownload(t, env, song.ID, ".m4a")
-	content, err := os.ReadFile(res.Path)
+	staged := assertStagedDownload(t, env, song.ID, ".m4a")
+	if filepath.Clean(staged) != filepath.Clean(res.Path) {
+		t.Fatalf("staged file %q != download result %q", staged, res.Path)
+	}
+	// S-06：下载写入基础标签并生成 source metadata sidecar，文件内容不再与源逐字节相同；
+	// 原曲目保持 remote 不被改判 local，format/is_video 保持下载前值。
+	got := env.reloadSong(t, song.ID)
+	if got.Type != models.TypeRemote || got.FilePath != "" {
+		t.Fatalf("download mutated song: type=%s file_path=%q", got.Type, got.FilePath)
+	}
+	if _, err := os.Stat(library.SidecarPath(res.Path)); err != nil {
+		t.Fatalf("source metadata sidecar missing: %v", err)
+	}
+	// 输出仍是纯音频 m4a（无视频轨），且基础标签已写入。
+	counts := probeStreamCounts(t, env.ffprobe, staged)
+	if counts["video"] != 0 || counts["audio"] == 0 {
+		t.Fatalf("audio-only M4A stream counts: %v", counts)
+	}
+	f, err := os.Open(staged)
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := env.reloadSong(t, song.ID)
-	if !bytes.Equal(raw, content) || got.IsVideo || got.Format != "m4a" {
-		t.Fatal("expected byte-identical M4A and audio metadata")
+	meta, err := tag.ReadFrom(f)
+	_ = f.Close()
+	if err != nil {
+		t.Fatalf("read staged tags: %v", err)
+	}
+	if meta.Title() != song.Title {
+		t.Fatalf("staged title tag = %q, want %q", meta.Title(), song.Title)
 	}
 }
 

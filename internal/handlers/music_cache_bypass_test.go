@@ -17,6 +17,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"songloft/internal/contextkeys"
 	"songloft/internal/database/testutil"
 	"songloft/internal/models"
 	"songloft/internal/services"
@@ -85,6 +86,11 @@ func TestFixedURLSongBypassesMediaCache(t *testing.T) {
 	request := func(method, suffix, body, byteRange string) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(method, path+suffix, strings.NewReader(body))
 		r.Header.Set("Range", byteRange)
+		// 一次播放的多次请求（全量→Range→HEAD）必须落在同一 playactivity 会话桶，
+		// 否则 SessionFromContext 每次派发新的 anon:<n>，临时转码表示无法复用，
+		// ETag 在续传时漂移（见 playactivity.SessionFromContext 注释）。
+		ctx := context.WithValue(r.Context(), contextkeys.ClientIDKey, "cache-bypass-test")
+		r = r.WithContext(ctx)
 		w := httptest.NewRecorder()
 		router.ServeHTTP(w, r)
 		return w

@@ -723,16 +723,22 @@ func TestWebSocket_ConnectError(t *testing.T) {
 	}
 	defer manager.DestroyEnv(envID)
 
-	// 连接到一个不存在的地址
-	code := `
+	// 连到一个确定拒绝握手的本地 HTTP 服务：dialer.Dial 会立刻拿到非 101 响应，
+	// 确定性地触发 onerror。不能用「不存在的端口」——部分环境（如 WSL）丢弃
+	// 环回 SYN，connect 会拖到 15s HandshakeTimeout，测试轮询窗口内收不到 error。
+	rejectServer := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadRequest) }))
+	defer rejectServer.Close()
+	badWSURL := "ws" + strings.TrimPrefix(rejectServer.URL, "http")
+	code := fmt.Sprintf(`
 		var wsErrorMsg = '';
 		(function() {
-			var ws = new WebSocket('ws://127.0.0.1:1');
+			var ws = new WebSocket(%q);
 			ws.onerror = function(e) {
 				wsErrorMsg = e.message || 'error';
 			};
 		})();
-	`
+	`, badWSURL)
 
 	_, err := manager.ExecuteJS(context.Background(), envID, code, 5000)
 	if err != nil {
