@@ -4,7 +4,7 @@
 
 **Blocked by:** S-01 索引边界收窄与 staging mp3 检索态；S-02 自动整理核心与手动 CLI
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-20：GET /library/pending 与 POST /library/promote（哈希复验/冲突隔离）完成（commit 84d60ba））
 
 - [ ] 待入库清单展示待确认项、合规读数与预排最终路径；未人工选择时不会移动任何文件
 - [ ] promote 时重算哈希并复验门禁规则与规范路径；通过后文件移动到库根规范路径，并在 Songloft 曲库中作为本地曲目可见

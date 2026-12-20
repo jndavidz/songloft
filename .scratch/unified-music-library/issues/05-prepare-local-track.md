@@ -4,7 +4,7 @@
 
 **Blocked by:** S-01 索引边界收窄与 staging mp3 检索态
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-20：managed prepare 支持 kind=local+song_id，跳过 resolve/下载、本地 mp3 直出表示（commit 84d60ba））
 
 - [ ] 本地曲目（正式 `mp3/` 与 staging 已完成下载的 mp3）可发起 prepare，且不产生任何 online resolve 或下载
 - [ ] ready 返回可播放票据与时长；渲染端经统一票据链播放本地 mp3，原文件不被转码或修改

@@ -4,7 +4,7 @@
 
 **Blocked by:** None（can start immediately）
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-20：自动扫描键修正+启动，索引限 lossless/mp3/staging 已完成 mp3，staging 未整理态不进 App 视图（commit 84d60ba））
 
 - [ ] 自动扫描修复后按配置周期启动；扫描范围只产生 `lossless/`、`mp3/`、staging 已完成 mp3 的本地曲目，`archive_mp3/`、`archive_ape/`、`booklets/`、`cache/`、旧 `tmp/`、`staging/quarantine/`、临时/加密/不完整文件不产生曲目记录
 - [ ] staging mp3 以“未整理”标记入库并可经本地检索契约命中；默认 App 曲库列表与搜索不返回未整理项

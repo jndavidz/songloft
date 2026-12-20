@@ -6,7 +6,7 @@
 
 **External blocked by:** K-02 WebGUI 接入统一选源与 staging 落点（musicdl outbox 联调）；S-06、S-07 的完成事件接入
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-20：下载完成事件+定时兜底+手动 CLI 三入口接线幂等整理器（commit 84d60ba））
 
 - [ ] 三类下载/点播完成事件均触发同一整理入口；同一文件被多个事件重复通知时只处理一次
 - [ ] 低频定时巡检扫描各 staging 子目录，能拣起漏事件的已完成文件

@@ -4,7 +4,7 @@
 
 **Blocked by:** None（can start immediately）
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-20：门禁校验/补标签/预排路径/quarantine/幂等 CLI 完成（commit 84d60ba））
 
 - [ ] 对四个来源子目录均可手动运行整理，重复运行幂等且不重复移动/生成记录
 - [ ] 合规的 FLAC 分轨或真实 320k MP3 且满足必填标签（title/artist/album/track，合辑含 album artist）→ 按规范路径预排并移入待入库区，生成含文件哈希、预排最终路径、规则版本的合规记录

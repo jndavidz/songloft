@@ -4,7 +4,7 @@
 
 **Blocked by:** S-02 自动整理核心与手动 CLI；S-03 下载完成触发整理接线
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-20：下载落 staging/songloft + 路径模板扩展轨号/碟号/平台（commit 84d60ba））
 
 - [ ] 路径模板支持轨号、碟号、平台/来源占位符并保持既有模板校验（防路径穿越、非法字符清理、必须含标题）
 - [ ] 下载/自动下载默认落 `staging/songloft`，暂存名按“歌手 - 歌名 - 专辑 - 平台”生成，并写入基础标签

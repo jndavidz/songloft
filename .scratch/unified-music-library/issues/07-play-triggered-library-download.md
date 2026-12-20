@@ -6,7 +6,7 @@
 
 **External blocked by:** K-01 四平台同名匹配 320k 选源与校验下载（musicdl）
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-12-20：点播在线曲旁路触发异步入库下载，按 TrackRef 去重不阻塞起播（commit 84d60ba））
 
 - [ ] 在线曲点播/托管 prepare 产生异步下载任务，不阻塞起播响应
 - [ ] 下载统一调用 kwqq 四平台选源能力取 320k MP3，落 `staging/songloft`，写入基础标签并触发整理
