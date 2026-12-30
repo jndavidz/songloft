@@ -1,16 +1,20 @@
 # syntax=docker/dockerfile:1
 # 启用 BuildKit 高级特性，支持缓存挂载
+# 镜像源基线：dev: docs/nas/nas-image-build-deploy.md「构建源与镜像源基线」
+ARG ALPINE_MIRROR=mirrors.aliyun.com
 
 # 关键：固定在原生构建平台（amd64）编译，靠 Go 交叉编译产出目标架构二进制，
 # 避免在 QEMU 模拟下跑 Go 编译 + UPX（arm64/armv7 会慢 6~8 倍）。
 FROM --platform=$BUILDPLATFORM ghcr.io/songloft-org/songloft-base-golang:1.26-alpine AS go-builder
+ARG ALPINE_MIRROR
 
 WORKDIR /app
 
 # CGO_ENABLED=0 交叉编译无需 gcc/musl-dev；仅保留 make/upx/git
-RUN apk add --no-cache make upx git || \
-    (sleep 5 && apk add --no-cache make upx git) || \
-    (sleep 10 && apk add --no-cache make upx git)
+RUN sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories \
+    && (apk add --no-cache make upx git || \
+        (sleep 5 && apk add --no-cache make upx git) || \
+        (sleep 10 && apk add --no-cache make upx git))
 
 # 设置 Go 缓存目录（使用标准路径）
 ENV GOCACHE=/root/.cache/go-build
@@ -78,13 +82,15 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # 发布工作流先将上游镜像原样同步到 GHCR；digest 与上游一致。
 # 刷新方式：运行 release workflow，它会先同步 alpine:3.24 再构建。
 FROM ghcr.io/songloft-org/songloft-base-alpine:3.24@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+ARG ALPINE_MIRROR
 
 # 分层顺序按「变更频率」由低到高排列：越少变动的层越靠前，配合上面的 base pin，
 # 保证用户 docker pull 更新时只需下载末尾变动的二进制层，前面的大层命中本地缓存。
 
 # 增加 ALSA 用户态运行时，解决容器内 MPD 打开 ALSA 设备时报
 # "No such file or directory" 的问题
-RUN apk add --no-cache \
+RUN sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories \
+    && apk add --no-cache \
     ca-certificates \
     tzdata \
     alsa-lib \

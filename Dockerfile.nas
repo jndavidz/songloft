@@ -12,9 +12,12 @@
 #
 # 注意：-tags lite 不嵌 Web 前端（clients/player-build/web-embedded 需上游 CI 前端产物），
 #       管理走手机 App。开源构建 ldflags 不注入 TRACELY_* → 遥测客户端不初始化（PRIVACY.md 行为）。
+ARG ALPINE_MIRROR=mirrors.aliyun.com
 FROM alpine:3.20
+ARG ALPINE_MIRROR
 
-RUN apk add --no-cache ca-certificates tzdata ffmpeg su-exec
+RUN sed -i "s|dl-cdn.alpinelinux.org|${ALPINE_MIRROR}|g" /etc/apk/repositories \
+    && apk add --no-cache ca-certificates tzdata ffmpeg su-exec
 
 ENV TZ=Asia/Shanghai
 # image-only: version comes from the image; disable in-process self-upgrade.
